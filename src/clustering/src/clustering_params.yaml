@@ -1,6 +1,6 @@
-# Parameter SCHEMA for clustering_node (generate_parameter_library), read by param_listener_.
+# Parameter SCHEMA for flic_clustering_node (generate_parameter_library), read by param_listener_.
 # Declares every parameter: type, default, validation and a description with units.
-# The actual values for a run go in config/clustering.yaml, not here. The offline map has its own schema:
+# The actual values for a run go in config/flic_clustering.yaml, not here. The offline map has its own schema:
 # src/map_params.yaml.
 clustering:
   topics:
@@ -27,35 +27,35 @@ clustering:
     output:
       points:
         type: string
-        default_value: "/clustering/points"
+        default_value: "/clustering/flic/points"
         description: "Points left after removing the map obstacles, world frame (sensor_msgs/PointCloud2, fields x, y, z)."
         read_only: true
         validation:
           not_empty<>: null
       clusters:
         type: string
-        default_value: "/clustering/clusters"
+        default_value: "/clustering/flic/clusters"
         description: "Points of all clusters of the scan, world frame (sensor_msgs/PointCloud2, fields x, y, z, track_id)."
         read_only: true
         validation:
           not_empty<>: null
       tracked_obstacles:
         type: string
-        default_value: "/clustering/tracked_obstacles"
+        default_value: "/clustering/flic/tracked_obstacles"
         description: "Tracked obstacles, world frame (collision_avoidance_msgs/LidarObstacleArray)."
         read_only: true
         validation:
           not_empty<>: null
       markers:
         type: string
-        default_value: "/clustering/markers"
+        default_value: "/clustering/flic/markers"
         description: "Boxes, velocity arrows and IDs of the tracked obstacles for RViz (visualization_msgs/MarkerArray)."
         read_only: true
         validation:
           not_empty<>: null
       stats:
         type: string
-        default_value: "/clustering/stats"
+        default_value: "/clustering/flic/stats"
         description: "Tracking statistics per scan: new / matched / deleted tracks, lifetimes (collision_avoidance_msgs/TrackingStats)."
         read_only: true
         validation:
@@ -63,13 +63,13 @@ clustering:
       timing:
         type: string
         default_value: "/clustering/flic/timing"
-        description: "FLIC only, if debug.publish_timing: wall-clock time per processing step and per scan (diagnostic_msgs/DiagnosticStatus, values in ms)."
+        description: "If debug.publish_timing: wall-clock time per processing step and per scan (diagnostic_msgs/DiagnosticStatus, values in ms)."
         read_only: true
         validation:
           not_empty<>: null
       map_markers:
         type: string
-        default_value: "/clustering/map_markers"
+        default_value: "/clustering/flic/map_markers"
         description: "The offline map (if map_removal.enabled) for RViz: faces and edges (visualization_msgs/MarkerArray, latched, repeated every 2 s)."
         read_only: true
         validation:
@@ -77,14 +77,14 @@ clustering:
       patch_obstacles:
         type: string
         default_value: "/clustering/flic/patch_obstacles"
-        description: "FLIC only: patch obstacles, the patch boxes of the static regions (collision_avoidance_msgs/LidarObstacleArray, motion STATIC, not tracked)."
+        description: "Patch obstacles, the patch boxes of the static regions (collision_avoidance_msgs/LidarObstacleArray, motion STATIC, not tracked)."
         read_only: true
         validation:
           not_empty<>: null
       patch_markers:
         type: string
         default_value: "/clustering/flic/patch_markers"
-        description: "FLIC only: patch boxes and their front normals for RViz (visualization_msgs/MarkerArray, namespaces patch_boxes / patch_normals)."
+        description: "Patch boxes and their front normals for RViz (visualization_msgs/MarkerArray, namespaces patch_boxes / patch_normals)."
         read_only: true
         validation:
           not_empty<>: null
@@ -132,90 +132,11 @@ clustering:
       read_only: true
       validation:
         gt<>: [0.0]
-  accumulation:
-    num_scans:
-      type: int
-      default_value: 1
-      description: "Number of scans (the current one and the ones before) whose points are clustered together; 1 = current scan only. Points of moving obstacles are not motion compensated, so their clusters are stretched along the motion [-]"
-      read_only: true
-      validation:
-        gt_eq<>: [1]
-  # ground removal from the z histogram of each scan (world frame), independent of the map: with map removal off
-  # it removes the floor; with it on it does no harm (the floor is in the map as well)
-  ground_removal:
-    enabled:
-      type: bool
-      default_value: true
-      description: "Remove the ground: points below the fullest bin of the z histogram near the bottom of the scan + margin"
-      read_only: true
-    bin_size:
-      type: double
-      default_value: 0.05
-      description: "Height of one bin of the z histogram [m]"
-      read_only: true
-      validation:
-        gt<>: [0.0]
-    search_height:
-      type: double
-      default_value: 1.0
-      description: "The ground is searched in this height above the lowest points of the scan (1st percentile of z) [m]"
-      read_only: true
-      validation:
-        gt<>: [0.0]
-    margin:
-      type: double
-      default_value: 0.15
-      description: "Points up to this above the ground height (center of the fullest bin) are ground; covers LiDAR noise and a slightly tilted floor [m]"
-      read_only: true
-      validation:
-        gt_eq<>: [0.0]
-    min_points:
-      type: int
-      default_value: 200
-      description: "The fullest bin needs this many points to count as ground, otherwise nothing is removed (no floor in view) [-]"
-      read_only: true
-      validation:
-        gt<>: [0]
-  # ceiling removal: the same histogram from the top (world frame z)
-  ceiling_removal:
-    enabled:
-      type: bool
-      default_value: false
-      description: "Remove the ceiling: points above the fullest bin of the z histogram near the top of the scan - margin. Off by default: without a ceiling (outdoors) it would cut off the tops of tall obstacles"
-      read_only: true
-    bin_size:
-      type: double
-      default_value: 0.05
-      description: "Height of one bin of the z histogram [m]"
-      read_only: true
-      validation:
-        gt<>: [0.0]
-    search_height:
-      type: double
-      default_value: 1.0
-      description: "The ceiling is searched in this height below the highest points of the scan (99th percentile of z) [m]"
-      read_only: true
-      validation:
-        gt<>: [0.0]
-    margin:
-      type: double
-      default_value: 0.15
-      description: "Points up to this below the ceiling height (center of the fullest bin) are ceiling; covers LiDAR noise and a slightly uneven ceiling [m]"
-      read_only: true
-      validation:
-        gt_eq<>: [0.0]
-    min_points:
-      type: int
-      default_value: 200
-      description: "The fullest bin needs this many points to count as ceiling, otherwise nothing is removed (no ceiling, e.g. outdoors) [-]"
-      read_only: true
-      validation:
-        gt<>: [0]
   debug:
     publish_timing:
       type: bool
       default_value: false
-      description: "FLIC only: publish the time per processing step of every scan on topics.output.timing"
+      description: "Publish the time per processing step of every scan on topics.output.timing"
       read_only: true
   # drawing of the offline map in RViz (topics.output.map_markers); the map itself is not changed
   map_visualization:
@@ -232,11 +153,6 @@ clustering:
       validation:
         gt_eq<>: [0.0]
   map_removal:
-    enabled:
-      type: bool
-      default_value: true
-      description: "Remove the points of the offline map (map.path) before clustering; false: the map is not loaded and all points are clustered"
-      read_only: true
     margin:
       type: double
       default_value: 0.1
@@ -244,21 +160,6 @@ clustering:
       read_only: true
       validation:
         gt_eq<>: [0.0]
-  dbscan:
-    eps:
-      type: double
-      default_value: 0.1
-      description: "Epsilon for DBSCAN clustering"
-      read_only: true
-      validation:
-        gt<>: [0.0]
-    min_points:
-      type: int
-      default_value: 15
-      description: "Min number of points per cluster"
-      read_only: true
-      validation:
-        gt<>: [0]
 
   # FLIC (flic_clustering_node only): range image of one scan, row = ring, column = azimuth bin
   flic:
@@ -400,7 +301,7 @@ clustering:
     lidar_frequency:
       type: int
       default_value: 10
-      description: "Frequency of incoming LiDAR scans; accumulation drops scans older than (num_scans - 0.5) / lidar_frequency [Hz]"
+      description: "Frequency of incoming LiDAR scans (used for the timeout of unconfirmed tracks) [Hz]"
       read_only: true
       validation:
         gt<>: [0]

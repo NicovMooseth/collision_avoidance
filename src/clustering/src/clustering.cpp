@@ -5,16 +5,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <fstream>
 #include <limits>
-#include <sstream>
 #include <stdexcept>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <optional>
-#include <iostream>
 
 namespace clustering {
 
@@ -60,17 +56,6 @@ bool insideAnyObstacle(const LidarObstacles& obstacles, const Eigen::Vector3d& p
     return insideAny(obstacles.lidar_obstacles, p, eps);
 }
 
-void removeKnownPoints(const MapObstacles& obstacles, std::vector<Eigen::Vector3d>& points, const double margin) {
-    int origin_size = points.size();
-    std::cout << origin_size << " original size" << '\n';
-    points.erase(std::remove_if(points.begin(), points.end(),
-                                [&](const Eigen::Vector3d& p) {
-                                    return insideAnyObstacle(obstacles, p, margin);
-                                }),
-                points.end());
-    std::cout << origin_size - points.size() << " points removed" << '\n';
-}
-
 std::vector<bool> knownPointMask(const MapObstacles& obstacles, const std::vector<Eigen::Vector3d>& points,
                                  const double margin) {
     std::vector<bool> known(points.size());
@@ -78,122 +63,6 @@ std::vector<bool> knownPointMask(const MapObstacles& obstacles, const std::vecto
         known[i] = insideAnyObstacle(obstacles, points[i], margin);
     }
     return known;
-}
-
-namespace {
-
-/// @brief groundPointMask (from_top = false) and ceilingPointMask (from_top = true): the same histogram, mirrored.
-///        Works on s = z (ground) or s = -z (ceiling), so "lowest" is the floor or the ceiling.
-std::vector<bool> horizontalSurfaceMask(const std::vector<Eigen::Vector3d>& points, const SurfaceRemovalParams& params,
-                                        const bool from_top, double* surface_height) {
-    std::vector<bool> surface(points.size(), false);
-    if (surface_height != nullptr) {
-        *surface_height = std::numeric_limits<double>::quiet_NaN();
-    }
-    if (points.empty() || params.bin_size <= 0.0 || params.search_height <= 0.0) {
-        return surface;
-    }
-    const double sign = from_top ? -1.0 : 1.0;
-
-    // start of the histogram: 1st percentile of s (a few points beyond the surface do not move it)
-    std::vector<double> s(points.size());
-    for (std::size_t i = 0; i < points.size(); ++i) {
-        s[i] = sign * points[i].z();
-    }
-    std::vector<double> sorted = s;
-    const std::size_t k = sorted.size() / 100;
-    std::nth_element(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(k), sorted.end());
-    const double s_low = sorted[k];
-
-    // histogram of s in [s_low, s_low + search_height); the fullest bin is the surface
-    const auto num_bins = static_cast<std::size_t>(std::ceil(params.search_height / params.bin_size));
-    std::vector<std::size_t> counts(num_bins, 0);
-    for (const double si : s) {
-        const double offset = si - s_low;
-        if (offset >= 0.0 && offset < params.search_height) {
-            ++counts[std::min(num_bins - 1, static_cast<std::size_t>(offset / params.bin_size))];
-        }
-    }
-    const auto peak = static_cast<std::size_t>(std::max_element(counts.begin(), counts.end()) - counts.begin());
-    if (counts[peak] < params.min_points) {
-        return surface;  // no surface with enough points: nothing to remove in this scan
-    }
-
-    const double height = s_low + (static_cast<double>(peak) + 0.5) * params.bin_size;
-    if (surface_height != nullptr) {
-        *surface_height = sign * height;  // back to z
-    }
-    const double threshold = height + params.margin;
-    for (std::size_t i = 0; i < points.size(); ++i) {
-        surface[i] = s[i] < threshold;
-    }
-    return surface;
-}
-
-}  // namespace
-
-std::vector<bool> groundPointMask(const std::vector<Eigen::Vector3d>& points, const SurfaceRemovalParams& params,
-                                  double* ground_height) {
-    return horizontalSurfaceMask(points, params, false, ground_height);
-}
-
-std::vector<bool> ceilingPointMask(const std::vector<Eigen::Vector3d>& points, const SurfaceRemovalParams& params,
-                                   double* ceiling_height) {
-    return horizontalSurfaceMask(points, params, true, ceiling_height);
-}
-
-// DBSCAN CLUSTERING
-constexpr int UNDEFINED = -1;  // not visited yet
-constexpr int NOISE = 0;
-
-// The label of each point: NOISE (0) or a cluster id (1, 2, ...).
-// eps [m]: neighbourhood radius. min_points: neighbours a point needs to be a core point, itself included.
-std::vector<int> dbscan_fast(const std::vector<Eigen::Vector3d>& points, const ClusteringParams& params) {
-    if (!(params.eps > 0.0f)) {
-        throw std::invalid_argument("dbscan: params.eps must be positive");
-    }
-    // the voxel grid works on float points (half the memory, enough for LiDAR precision)
-    std::vector<Eigen::Vector3f> points_float;
-    points_float.reserve(points.size());
-    for (const Eigen::Vector3d& p : points) {
-        points_float.push_back(p.cast<float>());
-    }
-    const clustering::VoxelGrid grid(points_float, static_cast<float>(params.eps));
-    std::vector<int> labels(points.size(), UNDEFINED);
-    std::vector<int> neighbours;
-    std::vector<int> to_visit;  // labelled points of this cluster whose neighbours are not checked yet
-    int cluster = NOISE;        // the last cluster id used
-
-    for (int i = 0; i < static_cast<int>(points.size()); ++i) {
-        if (labels[i] != UNDEFINED) {
-            continue;
-        }
-        grid.find_neighbours(i, neighbours);
-        if (neighbours.size() < params.min_points) {
-            labels[i] = NOISE;  // may still become a border point of a later cluster
-            continue;
-        }
-        ++cluster;
-        labels[i] = cluster;
-        to_visit.push_back(i);
-        while (!to_visit.empty()) {
-            const int point = to_visit.back();
-            to_visit.pop_back();
-            grid.find_neighbours(point, neighbours);
-            if (neighbours.size() < params.min_points) {
-                continue;  // a border point: the cluster ends here
-            }
-            for (const int neighbour : neighbours) {
-                if (labels[neighbour] == UNDEFINED) {
-                    to_visit.push_back(neighbour);  // labelled now, so each point is queued only once
-                }
-                if (labels[neighbour] == UNDEFINED || labels[neighbour] == NOISE) {
-                    labels[neighbour] = cluster;
-                }
-            }
-        }
-    }
-    return labels;
 }
 
 // BOX FIT
@@ -399,6 +268,8 @@ void updateLidarObs(LidarObstacle& obstacle, const std::vector<Eigen::Vector3d>&
 }
 
 // ASSOCIATION
+
+constexpr int NOISE = 0;  // label of points in no cluster
 
 std::vector<std::vector<Eigen::Vector3d>> splitClusters(const std::vector<Eigen::Vector3d>& points,
                                                         const std::vector<int>& labels) {

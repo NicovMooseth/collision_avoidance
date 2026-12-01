@@ -5,8 +5,7 @@
 //
 // Obstacle = convex polytope, the intersection of the obstacle sides of its half-planes. The drone is outside it
 // as soon as it is on the free side of ONE of its planes, so an obstacle is one constraint (not one per plane).
-// Sources (converted in cbf_node): the offline map, the obstacles of the clustering node, and single half-planes
-// of scan_to_constraint_node (an obstacle with one plane).
+// Sources (converted in cbf_node): the offline map and the tracked and patch obstacles of flic_clustering_node.
 //
 // Pipeline (implemented in src/cbf_filter.cpp):
 //   1. predict the state at the moment the new command takes effect (input delay)
@@ -73,7 +72,7 @@ namespace cbf_safety_filter {
     /// @brief CBF safety filter: modifies the reference command as little as possible so that the drone
     ///        stays outside of all obstacles.
     /// @param x            current (estimated) drone state
-    /// @param obstacles    convex obstacles (map, clustering, single half-planes), world frame
+    /// @param obstacles    convex obstacles (map, tracked, patch), world frame
     /// @param u_sent       commands already sent but not yet acting on the drone (input delay), oldest first
     /// @param u_ref        nominal command from the controller (roll, pitch, vertical velocity, ...)
     /// @param[out] u       safe command; only written if the function returns true

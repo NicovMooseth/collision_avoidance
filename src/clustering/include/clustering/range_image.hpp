@@ -2,8 +2,7 @@
 // steps, 10 Hz) is stored as a range image, row = ring, column = azimuth bin. Clusters are the connected components
 // of that image: two neighbouring pixels belong to the same cluster if their points are closer than a distance
 // threshold in 3D. Empty pixels (no return, removed by the map) are bridged by looking a few pixels further.
-// The labels follow the convention of dbscan_fast (0 = noise, 1, 2, ... = cluster), so splitClusters and the tracking
-// work unchanged.
+// The labels are 0 = noise, 1, 2, ... = cluster (splitClusters).
 // Plain C++ / Eigen only.
 #pragma once
 
@@ -102,15 +101,9 @@ private:
 /// @param image range image of the scan (RangeImage::build)
 /// @param points the same points as in build() (same indices), in any frame: the Euclidean test only uses distances
 ///               (world-frame points work as well), the angle test uses the sensor-frame points kept by the image
-/// @return label of each point: 0 = noise or not in the image, 1, 2, ... = cluster (as dbscan_fast)
+/// @return label of each point: 0 = noise or not in the image, 1, 2, ... = cluster
 /// @throws std::invalid_argument if points does not have the size of the points given to image.build()
 std::vector<int> flicClustering(const RangeImage& image, const std::vector<Eigen::Vector3d>& points,
                                 const FlicParams& params);
-
-// TODO(integration):
-//  - cloudToPoints drops the ring field: keep it (one ring per point) for build().
-//  - removeKnownPoints erases points, which breaks the indexing: use a mask (valid in build()) instead.
-//  - scan accumulation (accumulation.num_scans > 1) does not fit a single range image: one image per scan, or
-//    FLIC only on the current scan.
 
 }  // namespace clustering

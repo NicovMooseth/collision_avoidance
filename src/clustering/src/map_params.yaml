@@ -1,4 +1,4 @@
-# Parameter SCHEMA of the offline map of clustering_node (generate_parameter_library), read by map_loader_.
+# Parameter SCHEMA of the offline map of flic_clustering_node (generate_parameter_library), read by map_loader_.
 # Declares every map parameter: type, default, validation and a description with units.
 # The actual value for a run goes in map_obstacles/config/map.yaml (shared with cbf_node), not here.
 clustering_map:

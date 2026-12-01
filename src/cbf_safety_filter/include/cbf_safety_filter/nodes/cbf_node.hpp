@@ -1,5 +1,5 @@
 // Declaration of cbf_node: the safety filter.
-// Subscribes to obstacles (half-planes, later the clustering node), state estimate and nominal command;
+// Subscribes to the obstacles of flic_clustering_node (tracked and patch obstacles), state estimate and nominal command;
 // loads the obstacles of the offline map; publishes the safe command.
 // Node headers hold only the ROS plumbing; the filter itself is cbf_safety_filter::CbfFilter.
 #pragma once
@@ -13,7 +13,6 @@
 
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
-#include "collision_avoidance_msgs/msg/half_plane_array.hpp"
 #include "collision_avoidance_msgs/msg/lidar_obstacle_array.hpp"
 
 #include "cbf_safety_filter/cbf_parameters.hpp"
@@ -32,9 +31,6 @@ class CbfNode : public rclcpp::Node {
         /// @brief Filter the nominal command with the CBF and publish the safe command.
         void controllerCallback(const geometry_msgs::msg::TwistStamped& msg);
 
-        /// @brief Store the half-planes of the latest scan, each as an obstacle with one plane.
-        void constraintCallback(const collision_avoidance_msgs::msg::HalfPlaneArray& msg);
-
         /// @brief Store the obstacles of the latest FLIC scan (tracked clusters).
         void trackedObstacleCallback(const collision_avoidance_msgs::msg::LidarObstacleArray& msg);
 
@@ -46,7 +42,6 @@ class CbfNode : public rclcpp::Node {
         std::unique_ptr<cbf::ParamListener> param_listener_;
         cbf::Params params_;
 
-        rclcpp::Subscription<collision_avoidance_msgs::msg::HalfPlaneArray>::SharedPtr constraint_sub_;
         rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr input_sub_;
         rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr state_sub_;
         rclcpp::Subscription<collision_avoidance_msgs::msg::LidarObstacleArray>::SharedPtr tracked_obstacle_sub_;
@@ -58,7 +53,6 @@ class CbfNode : public rclcpp::Node {
         std::vector<cbf_safety_filter::Obstacle> map_obstacles_;        ///< of the offline map (path_map), loaded once
         std::vector<cbf_safety_filter::Obstacle> tracked_obstacles_;      ///< of the FLIC clustering node, latest scan
         std::vector<cbf_safety_filter::Obstacle> patch_obstacles_;     ///< static region patch boxes of FLIC, latest scan
-        std::vector<cbf_safety_filter::Obstacle> halfplane_obstacles_;  ///< one per half-plane of scan_to_constraint_node, latest scan
         std::optional<ekf_estimator::StateVec> state_;
 
         cbf_safety_filter::BarrierFunctionParams bf_params_;

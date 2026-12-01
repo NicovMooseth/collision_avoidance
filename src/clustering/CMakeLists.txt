@@ -35,22 +35,10 @@ target_link_libraries(${PROJECT_NAME}_core PUBLIC
 generate_parameter_library(${PROJECT_NAME}_parameters src/clustering_params.yaml)
 generate_parameter_library(map_parameters src/map_params.yaml)
 
-# ---- Node: clustering ----
-add_executable(clustering_app
-  app/clustering_app.cpp
-  src/nodes/clustering_node.cpp
-  src/nodes/node_common.cpp
-)
-target_include_directories(clustering_app PRIVATE include)
-target_link_libraries(clustering_app ${PROJECT_NAME}_core ${PROJECT_NAME}_parameters map_parameters)
-ament_target_dependencies(clustering_app rclcpp ament_index_cpp sensor_msgs nav_msgs visualization_msgs shape_msgs
-  collision_avoidance_msgs diagnostic_msgs)
-
-# ---- Node: flic_clustering (FLIC instead of DBSCAN, runs next to clustering_node) ----
+# ---- Node: flic_clustering ----
 add_executable(flic_clustering_app
   app/flic_clustering_app.cpp
   src/nodes/flic_clustering_node.cpp
-  src/nodes/node_common.cpp
 )
 target_include_directories(flic_clustering_app PRIVATE include)
 target_link_libraries(flic_clustering_app ${PROJECT_NAME}_core ${PROJECT_NAME}_parameters map_parameters)
@@ -66,7 +54,7 @@ install(TARGETS ${PROJECT_NAME}_core
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin
 )
-install(TARGETS clustering_app flic_clustering_app DESTINATION lib/${PROJECT_NAME})
+install(TARGETS flic_clustering_app DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch/ DESTINATION share/${PROJECT_NAME}/launch)
 install(DIRECTORY config/ DESTINATION share/${PROJECT_NAME}/config)
 

@@ -5,7 +5,7 @@
 <package format="3">
   <name>clustering</name>
   <version>0.1.0</version>
-  <description>Obstacles of the offline map and of the LiDAR scans: map / LiDAR obstacle types, map loading, DBSCAN clustering and clustering_node.</description>
+  <description>Obstacles of the offline map and of the LiDAR scans: FLIC clustering of the LiDAR scans, tracking and flic_clustering_node.</description>
   <maintainer email="nico@von-moos.org">nico</maintainer>
   <license>TODO: License declaration</license>
 

@@ -1,4 +1,4 @@
-# One obstacle tracked by clustering_node from the LiDAR scans (one track).
+# One obstacle tracked by flic_clustering_node from the LiDAR scans (one track).
 # All positions in the frame of the LidarObstacleArray header (world frame).
 
 int32 id                          # track ID, stays the same while the obstacle is tracked

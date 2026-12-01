@@ -4,13 +4,6 @@
 cbf:
   topics:
     input:
-      constraints:
-        type: string
-        default_value: "/collision_avoidance/constraints"
-        description: "Half-plane constraints of scan_to_constraint_node (shape_msgs/Plane[]); each plane is an obstacle with one plane."
-        read_only: true
-        validation:
-          not_empty<>: null
       tracked_obstacles:
         type: string
         default_value: "/clustering/flic/tracked_obstacles"
@@ -141,7 +134,7 @@ cbf:
     path:
       type: string
       default_value: "maps/Office2_new_lidar_obstacles.csv"
-      description: "Set in map_obstacles/config/map.yaml (shared with the clustering nodes). CSV file with the obstacles of the offline map (header nx,ny,nz,offset,obstacle; one half-plane per row, rows with the same obstacle ID form one convex obstacle; free side n·p + offset >= 0, map frame, n facing the free side (out of the obstacle)). Obstacles that are not closed are dropped. A relative path is relative to the share directory of map_obstacles (its maps/ folder is installed there), an absolute path is used as it is."
+      description: "Set in map_obstacles/config/map.yaml (shared with flic_clustering_node). CSV file with the obstacles of the offline map (header nx,ny,nz,offset,obstacle; one half-plane per row, rows with the same obstacle ID form one convex obstacle; free side n·p + offset >= 0, map frame, n facing the free side (out of the obstacle)). Obstacles that are not closed are dropped. A relative path is relative to the share directory of map_obstacles (its maps/ folder is installed there), an absolute path is used as it is."
       read_only: true
       validation:
         not_empty<>: null

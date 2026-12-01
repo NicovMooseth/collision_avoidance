@@ -1,4 +1,4 @@
-# The offline map, shared by every node that uses it (clustering_node, flic_clustering_node, cbf_node), so they all
+# The offline map, shared by every node that uses it (flic_clustering_node, cbf_node), so they all
 # load the same file. "/**" applies it to every node that gets this file with --params-file (or in a launch file).
 # Each node declares map.path in its own parameter schema.
 /**:
