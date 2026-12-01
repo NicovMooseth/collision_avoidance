@@ -39,9 +39,9 @@ clustering:
         read_only: true
         validation:
           not_empty<>: null
-      obstacles:
+      tracked_obstacles:
         type: string
-        default_value: "/clustering/obstacles"
+        default_value: "/clustering/tracked_obstacles"
         description: "Tracked obstacles, world frame (collision_avoidance_msgs/LidarObstacleArray)."
         read_only: true
         validation:
@@ -74,17 +74,17 @@ clustering:
         read_only: true
         validation:
           not_empty<>: null
-      static_obstacles:
+      patch_obstacles:
         type: string
-        default_value: "/clustering/flic/static_obstacles"
-        description: "FLIC only: patch boxes of the static regions (collision_avoidance_msgs/LidarObstacleArray, motion STATIC, not tracked)."
+        default_value: "/clustering/flic/patch_obstacles"
+        description: "FLIC only: patch obstacles, the patch boxes of the static regions (collision_avoidance_msgs/LidarObstacleArray, motion STATIC, not tracked)."
         read_only: true
         validation:
           not_empty<>: null
-      static_markers:
+      patch_markers:
         type: string
-        default_value: "/clustering/flic/static_markers"
-        description: "FLIC only: patch boxes and their front normals for RViz (visualization_msgs/MarkerArray, namespaces static_boxes / static_normals)."
+        default_value: "/clustering/flic/patch_markers"
+        description: "FLIC only: patch boxes and their front normals for RViz (visualization_msgs/MarkerArray, namespaces patch_boxes / patch_normals)."
         read_only: true
         validation:
           not_empty<>: null

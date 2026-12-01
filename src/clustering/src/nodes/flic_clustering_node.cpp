@@ -95,14 +95,14 @@ FlicClusteringNode::FlicClusteringNode()
 
     points_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(params_.topics.output.points, rclcpp::QoS(10));
     cluster_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(params_.topics.output.clusters, rclcpp::QoS(10));
-    obstacle_pub_ = create_publisher<collision_avoidance_msgs::msg::LidarObstacleArray>(
-        params_.topics.output.obstacles, rclcpp::QoS(10));
+    tracked_obstacle_pub_ = create_publisher<collision_avoidance_msgs::msg::LidarObstacleArray>(
+        params_.topics.output.tracked_obstacles, rclcpp::QoS(10));
     marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(params_.topics.output.markers, rclcpp::QoS(10));
     stats_pub_ = create_publisher<collision_avoidance_msgs::msg::TrackingStats>(params_.topics.output.stats,
                                                                                rclcpp::QoS(10));
-    static_obstacle_pub_ = create_publisher<collision_avoidance_msgs::msg::LidarObstacleArray>(
-        params_.topics.output.static_obstacles, rclcpp::QoS(10));
-    static_marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(params_.topics.output.static_markers,
+    patch_obstacle_pub_ = create_publisher<collision_avoidance_msgs::msg::LidarObstacleArray>(
+        params_.topics.output.patch_obstacles, rclcpp::QoS(10));
+    patch_marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(params_.topics.output.patch_markers,
                                                                               rclcpp::QoS(10));
     if (params_.debug.publish_timing) {
         timing_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticStatus>(params_.topics.output.timing,
@@ -232,9 +232,9 @@ void FlicClusteringNode::cloudCallback(const sensor_msgs::msg::PointCloud2& clou
     cloud_clusters.insert(cloud_clusters.end(), static_clusters.begin(), static_clusters.end());
     cloud_ids.insert(cloud_ids.end(), static_clusters.size(), -2);
     cluster_pub_->publish(clustering_nodes::toClusterCloud(header, cloud_clusters, cloud_ids));
-    static_obstacle_pub_->publish(clustering_nodes::toStaticObstacleArray(header, static_boxes, scan_time));
-    static_marker_pub_->publish(clustering_nodes::toStaticMarkers(header, static_boxes));
-    obstacle_pub_->publish(clustering_nodes::toObstacleArray(header, tracker_.tracks));
+    patch_obstacle_pub_->publish(clustering_nodes::toPatchObstacleArray(header, static_boxes, scan_time));
+    patch_marker_pub_->publish(clustering_nodes::toPatchMarkers(header, static_boxes));
+    tracked_obstacle_pub_->publish(clustering_nodes::toTrackedObstacleArray(header, tracker_.tracks));
     marker_pub_->publish(clustering_nodes::toMarkers(header, tracker_.tracks, scan_time));
     stats.num_points_clustered = static_cast<int>(unknown_points.size());
     stats.rotation_100ms = pose_buffer_.rotationDeg(rclcpp::Time(cloud.header.stamp), 0.1, params_.state.max_time_offset);

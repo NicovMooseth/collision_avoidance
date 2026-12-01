@@ -92,7 +92,7 @@ class ClusteringNode : public rclcpp::Node {
         rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr points_pub_;
 
         rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr cluster_pub_;
-        rclcpp::Publisher<collision_avoidance_msgs::msg::LidarObstacleArray>::SharedPtr obstacle_pub_;
+        rclcpp::Publisher<collision_avoidance_msgs::msg::LidarObstacleArray>::SharedPtr tracked_obstacle_pub_;
         rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;
         std::unique_ptr<clustering_nodes::MapMarkerPublisher> map_marker_pub_;  ///< offline map for RViz (if loaded)
         rclcpp::Publisher<collision_avoidance_msgs::msg::TrackingStats>::SharedPtr stats_pub_;

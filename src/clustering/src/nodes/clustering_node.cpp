@@ -19,7 +19,7 @@ using clustering_nodes::resolveMapPath;
 using clustering_nodes::toCloud;
 using clustering_nodes::toClusterCloud;
 using clustering_nodes::toMarkers;
-using clustering_nodes::toObstacleArray;
+using clustering_nodes::toTrackedObstacleArray;
 
 ClusteringNode::ClusteringNode() : Node("clustering_node") {
     param_listener_ =
@@ -74,8 +74,8 @@ ClusteringNode::ClusteringNode() : Node("clustering_node") {
     // PUBLISHING
     points_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(params_.topics.output.points, rclcpp::QoS(10));
     cluster_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(params_.topics.output.clusters, rclcpp::QoS(10));
-    obstacle_pub_ = create_publisher<collision_avoidance_msgs::msg::LidarObstacleArray>(
-        params_.topics.output.obstacles, rclcpp::QoS(10));
+    tracked_obstacle_pub_ = create_publisher<collision_avoidance_msgs::msg::LidarObstacleArray>(
+        params_.topics.output.tracked_obstacles, rclcpp::QoS(10));
     marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(params_.topics.output.markers, rclcpp::QoS(10));
     stats_pub_ = create_publisher<collision_avoidance_msgs::msg::TrackingStats>(params_.topics.output.stats,
                                                                                rclcpp::QoS(10));
@@ -186,7 +186,7 @@ void ClusteringNode::publishResults(const std_msgs::msg::Header& header,
                                     const std::vector<std::vector<Eigen::Vector3d>>& clusters,
                                     const std::vector<int>& cluster_track_ids) {
     cluster_pub_->publish(toClusterCloud(header, clusters, cluster_track_ids));
-    obstacle_pub_->publish(toObstacleArray(header, tracker_.tracks));
+    tracked_obstacle_pub_->publish(toTrackedObstacleArray(header, tracker_.tracks));
     marker_pub_->publish(toMarkers(header, tracker_.tracks, rclcpp::Time(header.stamp).seconds()));
 }
 

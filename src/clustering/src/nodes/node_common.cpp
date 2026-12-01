@@ -152,7 +152,7 @@ sensor_msgs::msg::PointCloud2 toClusterCloud(const std_msgs::msg::Header& header
     return cloud;
 }
 
-collision_avoidance_msgs::msg::LidarObstacleArray toObstacleArray(const std_msgs::msg::Header& header,
+collision_avoidance_msgs::msg::LidarObstacleArray toTrackedObstacleArray(const std_msgs::msg::Header& header,
                                                                    const clustering::LidarObstacles& tracks) {
     collision_avoidance_msgs::msg::LidarObstacleArray msg;
     msg.header = header;
@@ -293,7 +293,7 @@ visualization_msgs::msg::MarkerArray toMarkers(const std_msgs::msg::Header& head
 
 // ---- static regions -------------------------------------------------------------------------------------------------
 
-collision_avoidance_msgs::msg::LidarObstacleArray toStaticObstacleArray(
+collision_avoidance_msgs::msg::LidarObstacleArray toPatchObstacleArray(
     const std_msgs::msg::Header& header, const std::vector<clustering::OrientedBox>& boxes, const double scan_time) {
     collision_avoidance_msgs::msg::LidarObstacleArray msg;
     msg.header = header;
@@ -317,7 +317,7 @@ collision_avoidance_msgs::msg::LidarObstacleArray toStaticObstacleArray(
     return msg;
 }
 
-visualization_msgs::msg::MarkerArray toStaticMarkers(const std_msgs::msg::Header& header,
+visualization_msgs::msg::MarkerArray toPatchMarkers(const std_msgs::msg::Header& header,
                                                      const std::vector<clustering::OrientedBox>& boxes) {
     visualization_msgs::msg::MarkerArray markers;
     visualization_msgs::msg::Marker clear;
@@ -330,7 +330,7 @@ visualization_msgs::msg::MarkerArray toStaticMarkers(const std_msgs::msg::Header
 
         visualization_msgs::msg::Marker cube;
         cube.header = header;
-        cube.ns = "static_boxes";
+        cube.ns = "patch_boxes";
         cube.id = static_cast<int>(k);
         cube.type = visualization_msgs::msg::Marker::CUBE;
         cube.action = visualization_msgs::msg::Marker::ADD;
@@ -350,7 +350,7 @@ visualization_msgs::msg::MarkerArray toStaticMarkers(const std_msgs::msg::Header
         // front normal: from the center of the front face, 0.2 m long
         visualization_msgs::msg::Marker arrow;
         arrow.header = header;
-        arrow.ns = "static_normals";
+        arrow.ns = "patch_normals";
         arrow.id = static_cast<int>(k);
         arrow.type = visualization_msgs::msg::Marker::ARROW;
         arrow.action = visualization_msgs::msg::Marker::ADD;

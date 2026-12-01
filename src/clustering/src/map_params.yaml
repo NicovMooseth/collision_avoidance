@@ -1,6 +1,6 @@
 # Parameter SCHEMA of the offline map of clustering_node (generate_parameter_library), read by map_loader_.
 # Declares every map parameter: type, default, validation and a description with units.
-# The actual values for a run go in config/map.yaml, not here.
+# The actual value for a run goes in map_obstacles/config/map.yaml (shared with cbf_node), not here.
 clustering_map:
   map:
     path:

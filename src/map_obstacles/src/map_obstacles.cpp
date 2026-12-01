@@ -109,7 +109,7 @@ std::vector<int> obstacleFeasibilityCheck(MapObstacles& map_obstacles, const dou
                                        if (isClosedObstacle(obs, horizontal_tol_deg)) {
                                            return false;
                                        }
-                                       removed.push_back(obs.ID);
+                                       removed.push_back(obs.id);
                                        return true;
                                    }),
                     obstacles.end());

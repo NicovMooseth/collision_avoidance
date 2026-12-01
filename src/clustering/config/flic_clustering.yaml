@@ -1,6 +1,6 @@
 # Parameter VALUES for flic_clustering_node (FLIC instead of DBSCAN), runs next to clustering_node.
-# Same schema as clustering_node (src/clustering_params.yaml) plus the offline map (src/map_params.yaml), so this one
-# file is enough. Own topics under /clustering/flic/, own tracks. The shared values (state, extrinsics, range,
+# Same schema as clustering_node (src/clustering_params.yaml) plus the offline map (src/map_params.yaml); the map path
+# comes from map_obstacles/config/map.yaml (load both files). Own topics under /clustering/flic/, own tracks. The shared values (state, extrinsics, range,
 # map_removal, history) are copied from config/clustering.yaml: keep them equal to compare DBSCAN and FLIC fairly.
 # accumulation.* and dbscan.* are not used by FLIC (one range image per scan).
 flic_clustering_node:
@@ -14,13 +14,13 @@ flic_clustering_node:
       output:
         points: "/clustering/flic/points"
         clusters: "/clustering/flic/clusters"
-        obstacles: "/clustering/flic/obstacles"
+        tracked_obstacles: "/clustering/flic/tracked_obstacles"
         markers: "/clustering/flic/markers"
         stats: "/clustering/flic/stats"
         map_markers: "/clustering/flic/map_markers"
         timing: "/clustering/flic/timing"
-        static_obstacles: "/clustering/flic/static_obstacles"
-        static_markers: "/clustering/flic/static_markers"
+        patch_obstacles: "/clustering/flic/patch_obstacles"
+        patch_markers: "/clustering/flic/patch_markers"
 
     state:
       buffer_duration: 1.0    # clouds arrive ~0.12 s after their stamp
@@ -100,5 +100,4 @@ flic_clustering_node:
       image_rows: 128           # rings
       image_cols: 450           # 360 deg / 0.8 deg
 
-    map:
-      path: "maps/Office2_new_lidar_obstacles.csv"  # relative to share/map_obstacles
+    # map.path: in map_obstacles/config/map.yaml (shared with clustering_node and cbf_node)

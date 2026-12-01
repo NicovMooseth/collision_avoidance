@@ -22,7 +22,7 @@ using pcd_constraints::HalfPlane;
 
 /// @brief Convex obstacle of the offline map: the intersection of the obstacle sides of its half-planes.
 struct MapObstacle {
-    int ID;                         ///< obstacle column of the CSV
+    int id;                         ///< obstacle column of the CSV
     std::vector<HalfPlane> planes;  ///< unit normals, out of the obstacle
 };
 

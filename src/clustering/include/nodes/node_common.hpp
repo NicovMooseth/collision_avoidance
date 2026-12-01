@@ -78,7 +78,7 @@ sensor_msgs::msg::PointCloud2 toClusterCloud(const std_msgs::msg::Header& header
                                              const std::vector<int>& cluster_track_ids);
 
 /// @brief The confirmed tracks as message (unconfirmed tracks are not published).
-collision_avoidance_msgs::msg::LidarObstacleArray toObstacleArray(const std_msgs::msg::Header& header,
+collision_avoidance_msgs::msg::LidarObstacleArray toTrackedObstacleArray(const std_msgs::msg::Header& header,
                                                                    const clustering::LidarObstacles& tracks);
 
 /// @brief Per confirmed track: box (static blue, moving red; faded if not matched in this scan), velocity arrow
@@ -88,12 +88,12 @@ visualization_msgs::msg::MarkerArray toMarkers(const std_msgs::msg::Header& head
 
 /// @brief Patch boxes of the static regions as obstacles (motion STATIC, not tracked: IDs are only the index in this
 ///        scan, last_seen = scan time, no velocity).
-collision_avoidance_msgs::msg::LidarObstacleArray toStaticObstacleArray(
+collision_avoidance_msgs::msg::LidarObstacleArray toPatchObstacleArray(
     const std_msgs::msg::Header& header, const std::vector<clustering::OrientedBox>& boxes, double scan_time);
 
-/// @brief Patch boxes for RViz: namespace "static_boxes" (oriented, semi-transparent) and "static_normals" (arrow from
+/// @brief Patch boxes for RViz: namespace "patch_boxes" (oriented, semi-transparent) and "patch_normals" (arrow from
 ///        the front face along its normal). Starts with DELETEALL.
-visualization_msgs::msg::MarkerArray toStaticMarkers(const std_msgs::msg::Header& header,
+visualization_msgs::msg::MarkerArray toPatchMarkers(const std_msgs::msg::Header& header,
                                                      const std::vector<clustering::OrientedBox>& boxes);
 
 /// @brief The offline map for RViz: namespace "map_faces" (all faces as one TRIANGLE_LIST, grey, semi-transparent)

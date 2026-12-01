@@ -1,4 +1,4 @@
-# Parameter VALUES for clustering_node, loaded by the launch file (together with config/map.yaml).
+# Parameter VALUES for clustering_node, loaded by the launch file (together with map_obstacles/config/map.yaml).
 # The top-level key must match the node name given in the node's constructor.
 # Every parameter here must be declared in src/clustering_params.yaml.
 clustering_node:
@@ -12,7 +12,7 @@ clustering_node:
       output:
         points: "/clustering/points"
         clusters: "/clustering/clusters"
-        obstacles: "/clustering/obstacles"
+        tracked_obstacles: "/clustering/tracked_obstacles"
         markers: "/clustering/markers"
         stats: "/clustering/stats"
         map_markers: "/clustering/map_markers"

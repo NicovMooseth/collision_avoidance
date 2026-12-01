@@ -7,6 +7,8 @@ cbf_node:
     topics:
       input:
         constraints: "/collision_avoidance/constraints"
+        tracked_obstacles: "/clustering/flic/tracked_obstacles"
+        patch_obstacles: "/clustering/flic/patch_obstacles"
         state: "/filter/state_estimate"
         nominal_command: "/control_input/mux"
       output:
@@ -31,4 +33,4 @@ cbf_node:
       TAU_CMD: 0.08
       INPUT_DELAY_SEC: 0.10
 
-    map_path: "maps/PLANE_AT_6.csv"  # relative to share/map_obstacles
+    # map.path: in map_obstacles/config/map.yaml (shared with the clustering nodes)

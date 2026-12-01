@@ -35,6 +35,7 @@ install(TARGETS ${PROJECT_NAME}_core
   RUNTIME DESTINATION bin
 )
 install(DIRECTORY maps/ DESTINATION share/${PROJECT_NAME}/maps)
+install(DIRECTORY config/ DESTINATION share/${PROJECT_NAME}/config)  # map.yaml: the map of all nodes
 
 # lets other packages do find_package(map_obstacles) + link map_obstacles::map_obstacles_core
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)

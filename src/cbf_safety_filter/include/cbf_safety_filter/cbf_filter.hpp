@@ -45,13 +45,24 @@ namespace cbf_safety_filter {
         double rho;         ///< [-]     QP weight of the slacks s_i (larger = constraints are relaxed less)
     };
 
+    /// @brief Used to track when obstacles arrive / disappear
+    struct Time {
+        int sec;
+        int nanosec;
+    };
+
     /// @brief Convex obstacle: the intersection of the obstacle sides of its half-planes (world / map frame).
     ///        HalfPlane convention: normals point out of the obstacle towards free space, free side
     ///        normal.dot(p) + offset >= 0. p is inside iff normal.dot(p) + offset < 0 for all planes.
     struct Obstacle {
         int id = -1;                                         ///< ID in its source (map CSV, clustering), for debugging
-        std::vector<HalfPlane> planes;                       ///< at least one; one plane = a plain half-plane constraint
+        int motion = -1;                                          ///< MAP (-1), STATIC (0) or LINEAR (1) 
+        Time last_seen = {-1, 0};                                       ///< MAP (-1)
+        int num_matches = 0;                                     ///< MAP (-1)
+        Eigen::Vector3d center= Eigen::Vector3d::Zero();                              ///< MAP (-1)
         Eigen::Vector3d velocity = Eigen::Vector3d::Zero();  ///< [m/s] world frame; 0 for static obstacles (map)
+        std::vector<HalfPlane> planes;                       ///< at least one; one plane = a plain half-plane constraint
+
     };
 
     struct CbfRows {

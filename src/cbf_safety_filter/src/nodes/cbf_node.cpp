@@ -17,7 +17,7 @@
 
 namespace {
 
-/// @brief map_path -> absolute path: a relative path is relative to the share directory of map_obstacles
+/// @brief map.path -> absolute path: a relative path is relative to the share directory of map_obstacles
 ///        (its maps/ folder is installed there), an absolute path is returned unchanged.
 std::string resolveMapPath(const std::string& path) {
     const std::filesystem::path p(path);
@@ -27,10 +27,19 @@ std::string resolveMapPath(const std::string& path) {
     return (std::filesystem::path(ament_index_cpp::get_package_share_directory("map_obstacles")) / p).string();
 }
 
-/// @brief Obstacle of the offline map -> obstacle of the filter (static: velocity 0).
-///        The planes are pcd_constraints::HalfPlane in both, so they are copied as they are.
+/// @brief Obstacle of the offline map -> obstacle of the filter. Same fields as a LiDAR obstacle; the tracking
+///        fields get the MAP defaults (never measured, not moving). The planes are pcd_constraints::HalfPlane in
+///        both, so they are copied as they are.
 cbf_safety_filter::Obstacle toFilterObstacle(const map_obstacles::MapObstacle& obs) {
-    return {obs.ID, obs.planes, Eigen::Vector3d::Zero()};
+    cbf_safety_filter::Obstacle obstacle;
+    obstacle.id = obs.id;
+    obstacle.motion = -1;                          // MAP
+    obstacle.last_seen = {-1, 0};                  // never measured
+    obstacle.num_matches = -1;                     // not tracked
+    obstacle.center = Eigen::Vector3d::Zero();     // not used for map obstacles
+    obstacle.velocity = Eigen::Vector3d::Zero();   // static
+    obstacle.planes = obs.planes;
+    return obstacle;
 }
 
 /// @brief Convert the EKF state estimate (nav_msgs/Odometry) into the 13-entry model state.
@@ -64,17 +73,57 @@ ekf_estimator::StateVec toStateVec(const nav_msgs::msg::Odometry& msg) {
 }
 
 
+/// @brief shape_msgs/Plane coef = [n_x, n_y, n_z, offset] -> HalfPlane (same convention: free side n·p + offset >= 0).
+pcd_constraints::HalfPlane toHalfPlane(const shape_msgs::msg::Plane& plane) {
+    const auto& c = plane.coef;
+    pcd_constraints::HalfPlane hp;
+    hp.normal = Eigen::Vector3d(c[0], c[1], c[2]);
+    hp.offset = c[3];
+    return hp;
+}
+
+/// @brief ROS time -> Time of the filter.
+cbf_safety_filter::Time toTime(const builtin_interfaces::msg::Time& t) {
+    return {static_cast<int>(t.sec), static_cast<int>(t.nanosec)};
+}
+
+/// @brief Tracked obstacles of the clustering node (FLIC) -> obstacles of the filter, one per track.
+///        Positions and planes are at last_seen (world frame of the state estimate). lifetime is not used.
+std::vector<cbf_safety_filter::Obstacle> toFilterObstacles(const collision_avoidance_msgs::msg::LidarObstacleArray& msg) {
+    std::vector<cbf_safety_filter::Obstacle> obstacles;
+    obstacles.reserve(msg.obstacles.size());
+    for (const auto& o : msg.obstacles) {
+        cbf_safety_filter::Obstacle obstacle;
+        obstacle.id = o.id;
+        obstacle.motion = static_cast<int>(o.motion);  // STATIC (0) or LINEAR (1)
+        obstacle.last_seen = toTime(o.last_seen);
+        obstacle.num_matches = o.num_matches;
+        obstacle.center = Eigen::Vector3d(o.center.x, o.center.y, o.center.z);
+        obstacle.velocity = Eigen::Vector3d(o.velocity.x, o.velocity.y, o.velocity.z);
+        obstacle.planes.reserve(o.planes.size());
+        for (const auto& plane : o.planes) {
+            obstacle.planes.push_back(toHalfPlane(plane));
+        }
+        obstacles.push_back(obstacle);
+    }
+    return obstacles;
+}
+
 /// @brief Half-planes of scan_to_constraint_node -> one obstacle per plane (a single half-plane is an obstacle
-///        with one plane). coef = [normal, offset], free side coef·[p, 1] >= 0. The ID is the index in the message.
+///        with one plane). Not tracked: ID = index in the message, STATIC, last_seen = scan stamp, num_matches -1.
 std::vector<cbf_safety_filter::Obstacle> toHalfPlaneObstacles(const collision_avoidance_msgs::msg::HalfPlaneArray& msg) {
     std::vector<cbf_safety_filter::Obstacle> obstacles;
     obstacles.reserve(msg.planes.size());
     for (std::size_t i = 0; i < msg.planes.size(); ++i) {
-        const auto& c = msg.planes[i].coef;
-        pcd_constraints::HalfPlane hp;
-        hp.normal = Eigen::Vector3d(c[0], c[1], c[2]);
-        hp.offset = c[3];
-        obstacles.push_back({static_cast<int>(i), {hp}, Eigen::Vector3d::Zero()});
+        cbf_safety_filter::Obstacle obstacle;
+        obstacle.id = static_cast<int>(i);
+        obstacle.motion = 0;                         // STATIC
+        obstacle.last_seen = toTime(msg.header.stamp);
+        obstacle.num_matches = -1;                   // not tracked
+        obstacle.center = Eigen::Vector3d::Zero();   // not defined for a single half-plane
+        obstacle.velocity = Eigen::Vector3d::Zero();
+        obstacle.planes.push_back(toHalfPlane(msg.planes[i]));
+        obstacles.push_back(obstacle);
     }
     return obstacles;
 }
@@ -140,8 +189,9 @@ CbfNode::CbfNode() : Node("cbf_node") {
     model_.emplace(toModelParams(params_));
 
     // obstacles of the offline map (static, loaded once), used together with the LiDAR obstacles of every scan
-    const std::string map_path = resolveMapPath(params_.map_path);
+    const std::string map_path = resolveMapPath(params_.map.path);
     for (const auto& obs : map_obstacles::loadMapObstacles(map_path).map_obstacle) {
+        
         map_obstacles_.push_back(toFilterObstacle(obs));
     }
     RCLCPP_INFO(get_logger(), "loaded %zu map obstacles from %s", map_obstacles_.size(), map_path.c_str());
@@ -164,11 +214,21 @@ CbfNode::CbfNode() : Node("cbf_node") {
         params_.topics.input.constraints, rclcpp::SensorDataQoS(),
         [this](const collision_avoidance_msgs::msg::HalfPlaneArray& msg) {constraintCallback(msg); });
 
-    // TODO: subscribe to the obstacles of the clustering node (message type still to be defined), e.g.
-    //   lidar_obstacle_sub_ = create_subscription<...>(params_.topics.input.lidar_obstacles, rclcpp::SensorDataQoS(),
-    //       [this](const ...& msg) { lidarObstacleCallback(msg); });
-    // and in the callback: msg -> cbf_safety_filter::Obstacle (planes + velocity) -> lidar_obstacles_
+    tracked_obstacle_sub_ = create_subscription<collision_avoidance_msgs::msg::LidarObstacleArray>(
+        params_.topics.input.tracked_obstacles, rclcpp::SensorDataQoS(),
+        [this](const collision_avoidance_msgs::msg::LidarObstacleArray& msg) {trackedObstacleCallback(msg); });
 
+    patch_obstacle_sub_ = create_subscription<collision_avoidance_msgs::msg::LidarObstacleArray>(
+        params_.topics.input.patch_obstacles, rclcpp::SensorDataQoS(),
+        [this](const collision_avoidance_msgs::msg::LidarObstacleArray& msg) {patchObstacleCallback(msg); });
+}
+
+void CbfNode::trackedObstacleCallback(const collision_avoidance_msgs::msg::LidarObstacleArray& msg) {
+    tracked_obstacles_ = toFilterObstacles(msg);
+}
+
+void CbfNode::patchObstacleCallback(const collision_avoidance_msgs::msg::LidarObstacleArray& msg) {
+    patch_obstacles_ = toFilterObstacles(msg);
 }
 
 void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
@@ -189,12 +249,13 @@ void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
 
     const ekf_estimator::InputVec u_ref = toInputVec(msg);
 
-    // all obstacles: offline map, clustering node (latest scan), single half-planes (latest scan)
+    // all obstacles: offline map, FLIC tracks and static regions (latest scan), single half-planes (latest scan)
     std::vector<cbf_safety_filter::Obstacle> obstacles;
-    obstacles.reserve(map_obstacles_.size() + lidar_obstacles_.size() + halfplane_obstacles_.size());
+    obstacles.reserve(map_obstacles_.size() + tracked_obstacles_.size() + patch_obstacles_.size() + halfplane_obstacles_.size());
     obstacles.insert(obstacles.end(), map_obstacles_.begin(), map_obstacles_.end());
-    obstacles.insert(obstacles.end(), lidar_obstacles_.begin(), lidar_obstacles_.end());
-    obstacles.insert(obstacles.end(), halfplane_obstacles_.begin(), halfplane_obstacles_.end());
+    obstacles.insert(obstacles.end(), tracked_obstacles_.begin(), tracked_obstacles_.end());
+    obstacles.insert(obstacles.end(), patch_obstacles_.begin(), patch_obstacles_.end());
+    // obstacles.insert(obstacles.end(), halfplane_obstacles_.begin(), halfplane_obstacles_.end());
 
     ekf_estimator::InputVec u = u_ref;
     double slack = 0.0;
@@ -227,9 +288,6 @@ void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
 void CbfNode::constraintCallback(const collision_avoidance_msgs::msg::HalfPlaneArray& msg) {
     halfplane_obstacles_ = toHalfPlaneObstacles(msg);
 }
-
-// void CbfNode::clusteringCallback
-// void CbfNode::halfplaneCallback
 
 void CbfNode::stateCallback(const nav_msgs::msg::Odometry& msg) {
     state_ = toStateVec(msg);

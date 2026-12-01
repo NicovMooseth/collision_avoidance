@@ -192,13 +192,15 @@ Run the whole pipeline (`scan_to_constraint_node` + `cbf_node`), by default on s
 
 ```bash
 ros2 launch cbf_safety_filter collision_avoidance.launch.py
-# arguments: use_sim_time (default true), cbf_config (default cbf.yaml), scan_to_constraint_config
+# arguments: use_sim_time (default true), cbf_config (default cbf.yaml), map_config (default map.yaml, in
+# share/map_obstacles/config), scan_to_constraint_config
 ```
 
 Run only the filter:
 
 ```bash
 ros2 run cbf_safety_filter cbf_app --ros-args \
+  --params-file $(ros2 pkg prefix map_obstacles)/share/map_obstacles/config/map.yaml \
   --params-file $(ros2 pkg prefix cbf_safety_filter)/share/cbf_safety_filter/config/cbf.yaml
 ```
 

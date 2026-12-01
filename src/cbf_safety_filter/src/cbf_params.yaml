@@ -11,6 +11,20 @@ cbf:
         read_only: true
         validation:
           not_empty<>: null
+      tracked_obstacles:
+        type: string
+        default_value: "/clustering/flic/tracked_obstacles"
+        description: "Tracked obstacles of FLIC (collision_avoidance_msgs/LidarObstacleArray): tracked clusters, world frame"
+        read_only: true
+        validation:
+          not_empty<>: null
+      patch_obstacles:
+        type: string
+        default_value: "/clustering/flic/patch_obstacles"
+        description: "Patch obstacles of FLIC: patch boxes of the static regions (desks, shelves, ...), same message type as tracked_obstacles, not tracked"
+        read_only: true
+        validation:
+          not_empty<>: null
       state:
         type: string
         default_value: "/filter/state_estimate"
@@ -123,12 +137,13 @@ cbf:
       validation:
         gt<>: [0.0]
 
-  map_path:
-    type: string
-    default_value: "maps/PLANE_AT_6.csv"
-    description: "CSV file with the obstacles of the offline map (header nx,ny,nz,offset,obstacle; one half-plane per row, rows with the same obstacle ID form one convex obstacle; free side n·p + offset >= 0, map frame, n facing the free side (out of the obstacle)). Obstacles that are not closed are dropped. A relative path is relative to the share directory of map_obstacles (its maps/ folder is installed there), an absolute path is used as it is."
-    read_only: true
-    validation:
-      not_empty<>: null
+  map:
+    path:
+      type: string
+      default_value: "maps/Office2_new_lidar_obstacles.csv"
+      description: "Set in map_obstacles/config/map.yaml (shared with the clustering nodes). CSV file with the obstacles of the offline map (header nx,ny,nz,offset,obstacle; one half-plane per row, rows with the same obstacle ID form one convex obstacle; free side n·p + offset >= 0, map frame, n facing the free side (out of the obstacle)). Obstacles that are not closed are dropped. A relative path is relative to the share directory of map_obstacles (its maps/ folder is installed there), an absolute path is used as it is."
+      read_only: true
+      validation:
+        not_empty<>: null
     
 

@@ -14,6 +14,7 @@
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include "collision_avoidance_msgs/msg/half_plane_array.hpp"
+#include "collision_avoidance_msgs/msg/lidar_obstacle_array.hpp"
 
 #include "cbf_safety_filter/cbf_parameters.hpp"
 
@@ -34,6 +35,12 @@ class CbfNode : public rclcpp::Node {
         /// @brief Store the half-planes of the latest scan, each as an obstacle with one plane.
         void constraintCallback(const collision_avoidance_msgs::msg::HalfPlaneArray& msg);
 
+        /// @brief Store the obstacles of the latest FLIC scan (tracked clusters).
+        void trackedObstacleCallback(const collision_avoidance_msgs::msg::LidarObstacleArray& msg);
+
+        /// @brief Store the patch boxes of the static regions of the latest FLIC scan.
+        void patchObstacleCallback(const collision_avoidance_msgs::msg::LidarObstacleArray& msg);
+
         void stateCallback(const nav_msgs::msg::Odometry& msg);
 
         std::unique_ptr<cbf::ParamListener> param_listener_;
@@ -42,12 +49,15 @@ class CbfNode : public rclcpp::Node {
         rclcpp::Subscription<collision_avoidance_msgs::msg::HalfPlaneArray>::SharedPtr constraint_sub_;
         rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr input_sub_;
         rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr state_sub_;
+        rclcpp::Subscription<collision_avoidance_msgs::msg::LidarObstacleArray>::SharedPtr tracked_obstacle_sub_;
+        rclcpp::Subscription<collision_avoidance_msgs::msg::LidarObstacleArray>::SharedPtr patch_obstacle_sub_;
 
         rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr input_pub_;
 
         // obstacles in the filter's type (converted on arrival), all in the world / map frame
         std::vector<cbf_safety_filter::Obstacle> map_obstacles_;        ///< of the offline map (path_map), loaded once
-        std::vector<cbf_safety_filter::Obstacle> lidar_obstacles_;      ///< of the clustering node, latest scan (TODO: subscriber)
+        std::vector<cbf_safety_filter::Obstacle> tracked_obstacles_;      ///< of the FLIC clustering node, latest scan
+        std::vector<cbf_safety_filter::Obstacle> patch_obstacles_;     ///< static region patch boxes of FLIC, latest scan
         std::vector<cbf_safety_filter::Obstacle> halfplane_obstacles_;  ///< one per half-plane of scan_to_constraint_node, latest scan
         std::optional<ekf_estimator::StateVec> state_;
 
