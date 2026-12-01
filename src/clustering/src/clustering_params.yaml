@@ -19,6 +19,11 @@ clustering:
         read_only: true
         validation:
           not_empty<>: null
+      points_reliable:
+        type: bool
+        default_value: true
+        description: "Subscribe to the point cloud reliably (KeepLast 2). With best effort large scans get lost (one lost UDP fragment drops the whole ~1.5 MB scan). Set false if the LiDAR driver publishes best effort (a reliable subscriber does not connect to it)."
+        read_only: true
     output:
       points:
         type: string
@@ -52,6 +57,34 @@ clustering:
         type: string
         default_value: "/clustering/stats"
         description: "Tracking statistics per scan: new / matched / deleted tracks, lifetimes (collision_avoidance_msgs/TrackingStats)."
+        read_only: true
+        validation:
+          not_empty<>: null
+      timing:
+        type: string
+        default_value: "/clustering/flic/timing"
+        description: "FLIC only, if debug.publish_timing: wall-clock time per processing step and per scan (diagnostic_msgs/DiagnosticStatus, values in ms)."
+        read_only: true
+        validation:
+          not_empty<>: null
+      map_markers:
+        type: string
+        default_value: "/clustering/map_markers"
+        description: "The offline map (if map_removal.enabled) for RViz: faces and edges (visualization_msgs/MarkerArray, latched, repeated every 2 s)."
+        read_only: true
+        validation:
+          not_empty<>: null
+      static_obstacles:
+        type: string
+        default_value: "/clustering/flic/static_obstacles"
+        description: "FLIC only: patch boxes of the static regions (collision_avoidance_msgs/LidarObstacleArray, motion STATIC, not tracked)."
+        read_only: true
+        validation:
+          not_empty<>: null
+      static_markers:
+        type: string
+        default_value: "/clustering/flic/static_markers"
+        description: "FLIC only: patch boxes and their front normals for RViz (visualization_msgs/MarkerArray, namespaces static_boxes / static_normals)."
         read_only: true
         validation:
           not_empty<>: null
@@ -107,7 +140,103 @@ clustering:
       read_only: true
       validation:
         gt_eq<>: [1]
+  # ground removal from the z histogram of each scan (world frame), independent of the map: with map removal off
+  # it removes the floor; with it on it does no harm (the floor is in the map as well)
+  ground_removal:
+    enabled:
+      type: bool
+      default_value: true
+      description: "Remove the ground: points below the fullest bin of the z histogram near the bottom of the scan + margin"
+      read_only: true
+    bin_size:
+      type: double
+      default_value: 0.05
+      description: "Height of one bin of the z histogram [m]"
+      read_only: true
+      validation:
+        gt<>: [0.0]
+    search_height:
+      type: double
+      default_value: 1.0
+      description: "The ground is searched in this height above the lowest points of the scan (1st percentile of z) [m]"
+      read_only: true
+      validation:
+        gt<>: [0.0]
+    margin:
+      type: double
+      default_value: 0.15
+      description: "Points up to this above the ground height (center of the fullest bin) are ground; covers LiDAR noise and a slightly tilted floor [m]"
+      read_only: true
+      validation:
+        gt_eq<>: [0.0]
+    min_points:
+      type: int
+      default_value: 200
+      description: "The fullest bin needs this many points to count as ground, otherwise nothing is removed (no floor in view) [-]"
+      read_only: true
+      validation:
+        gt<>: [0]
+  # ceiling removal: the same histogram from the top (world frame z)
+  ceiling_removal:
+    enabled:
+      type: bool
+      default_value: false
+      description: "Remove the ceiling: points above the fullest bin of the z histogram near the top of the scan - margin. Off by default: without a ceiling (outdoors) it would cut off the tops of tall obstacles"
+      read_only: true
+    bin_size:
+      type: double
+      default_value: 0.05
+      description: "Height of one bin of the z histogram [m]"
+      read_only: true
+      validation:
+        gt<>: [0.0]
+    search_height:
+      type: double
+      default_value: 1.0
+      description: "The ceiling is searched in this height below the highest points of the scan (99th percentile of z) [m]"
+      read_only: true
+      validation:
+        gt<>: [0.0]
+    margin:
+      type: double
+      default_value: 0.15
+      description: "Points up to this below the ceiling height (center of the fullest bin) are ceiling; covers LiDAR noise and a slightly uneven ceiling [m]"
+      read_only: true
+      validation:
+        gt_eq<>: [0.0]
+    min_points:
+      type: int
+      default_value: 200
+      description: "The fullest bin needs this many points to count as ceiling, otherwise nothing is removed (no ceiling, e.g. outdoors) [-]"
+      read_only: true
+      validation:
+        gt<>: [0]
+  debug:
+    publish_timing:
+      type: bool
+      default_value: false
+      description: "FLIC only: publish the time per processing step of every scan on topics.output.timing"
+      read_only: true
+  # drawing of the offline map in RViz (topics.output.map_markers); the map itself is not changed
+  map_visualization:
+    hide_ceiling:
+      type: bool
+      default_value: true
+      description: "Do not draw the ceiling (better view from above): obstacles whose lowest corner is within ceiling_band of the top of the map"
+      read_only: true
+    ceiling_band:
+      type: double
+      default_value: 1.0
+      description: "An obstacle whose lowest corner is at most this far below the highest corner of the map counts as ceiling [m]"
+      read_only: true
+      validation:
+        gt_eq<>: [0.0]
   map_removal:
+    enabled:
+      type: bool
+      default_value: true
+      description: "Remove the points of the offline map (map.path) before clustering; false: the map is not loaded and all points are clustered"
+      read_only: true
     margin:
       type: double
       default_value: 0.1
@@ -130,6 +259,135 @@ clustering:
       read_only: true
       validation:
         gt<>: [0]
+
+  # FLIC (flic_clustering_node only): range image of one scan, row = ring, column = azimuth bin
+  flic:
+    criterion:
+      type: string
+      default_value: "euclidean"
+      description: "When two neighbouring pixels are in the same cluster: 'euclidean' (3D distance < distance_threshold) or 'angle' (angle beta between the farther beam and the line to the nearer point > angle_threshold_deg, Bogoslavskyi & Stachniss 2016)"
+      read_only: true
+      validation:
+        one_of<>: [["euclidean", "angle"]]
+    distance_threshold:
+      type: double
+      default_value: 0.1
+      description: "Criterion 'euclidean': two neighbouring pixels of the range image are in the same cluster if their points are closer than this [m]"
+      read_only: true
+      validation:
+        gt<>: [0.0]
+    angle_threshold_deg:
+      type: double
+      default_value: 10.0
+      description: "Criterion 'angle': two neighbouring pixels are in the same cluster if beta is larger than this; smaller = fewer splits at depth jumps [deg]"
+      read_only: true
+      validation:
+        bounds<>: [0.0, 90.0]
+    search_cols:
+      type: int
+      default_value: 2
+      description: "Horizontal neighbours checked on each side of a pixel (bridges empty columns) [-]"
+      read_only: true
+      validation:
+        gt_eq<>: [1]
+    search_rows:
+      type: int
+      default_value: 1
+      description: "Vertical neighbours checked above / below a pixel (bridges empty rings) [-]"
+      read_only: true
+      validation:
+        gt_eq<>: [1]
+    min_cluster_size:
+      type: int
+      default_value: 15
+      description: "Clusters with fewer points are noise [-]"
+      read_only: true
+      validation:
+        gt<>: [0]
+    wrap_around:
+      type: bool
+      default_value: true
+      description: "First and last column are neighbours (the scan covers 360 deg)"
+      read_only: true
+    image_rows:
+      type: int
+      default_value: 128
+      description: "Rows of the range image = rings of the LiDAR (Hesai JT128: 128) [-]"
+      read_only: true
+      validation:
+        gt<>: [0]
+    image_cols:
+      type: int
+      default_value: 450
+      description: "Columns of the range image = azimuth bins over 360 deg (JT128 in the bags: 0.8 deg -> 450) [-]"
+      read_only: true
+      validation:
+        gt<>: [0]
+
+  # FLIC only: large clusters with a low fill factor become patch boxes (range image patches, front face = half-plane
+  # towards the LiDAR or the surface) instead of one tracked box: no dynamic tracking / velocity for them
+  static_regions:
+    enabled:
+      type: bool
+      default_value: true
+      description: "Turn large, sparsely filled clusters into static patch boxes instead of tracking them"
+      read_only: true
+    max_fill_factor:
+      type: double
+      default_value: 0.1
+      description: "A cluster whose fill factor (occupied voxels x voxel volume / box volume) is lower ... [-]"
+      read_only: true
+      validation:
+        bounds<>: [0.0, 1.0]
+    min_extent:
+      type: double
+      default_value: 1.5
+      description: "... and whose longest box side is at least this long is a static region [m]"
+      read_only: true
+      validation:
+        gt_eq<>: [0.0]
+    fill_voxel:
+      type: double
+      default_value: 0.1
+      description: "Voxel size for the fill factor [m]"
+      read_only: true
+      validation:
+        gt<>: [0.0]
+    patch_rows:
+      type: int
+      default_value: 4
+      description: "Rows (rings) per patch of the range image [-]"
+      read_only: true
+      validation:
+        gt_eq<>: [1]
+    patch_cols:
+      type: int
+      default_value: 4
+      description: "Columns (azimuth bins) per patch of the range image [-]"
+      read_only: true
+      validation:
+        gt_eq<>: [1]
+    depth:
+      type: double
+      default_value: 0.3
+      description: "A patch box reaches this far behind its farthest point [m]"
+      read_only: true
+      validation:
+        gt_eq<>: [0.0]
+    normal:
+      type: string
+      default_value: "ray"
+      description: "Front face of a patch box: 'ray' (normal towards the LiDAR) or 'surface' (PCA surface normal of the patch points, falls back to 'ray' if not planar)"
+      read_only: true
+      validation:
+        one_of<>: [["ray", "surface"]]
+    planarity:
+      type: double
+      default_value: 0.05
+      description: "'surface': a patch is planar if its smallest PCA eigenvalue / sum of eigenvalues is lower [-]"
+      read_only: true
+      validation:
+        bounds<>: [0.0, 1.0]
 
   history:
     num_measurements:
@@ -174,6 +432,13 @@ clustering:
       read_only: true
       validation:
         gt_eq<>: [1]
+    tentative_missed_scans:
+      type: int
+      default_value: 1
+      description: "An unconfirmed track survives this many missed scans in a row (lost scans, flickering clusters); 0 = deleted after the first missed scan [-]"
+      read_only: true
+      validation:
+        gt_eq<>: [0]
     track_timeout:
       type: double
       default_value: 0.5

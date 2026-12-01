@@ -1,0 +1,104 @@
+# Parameter VALUES for flic_clustering_node (FLIC instead of DBSCAN), runs next to clustering_node.
+# Same schema as clustering_node (src/clustering_params.yaml) plus the offline map (src/map_params.yaml), so this one
+# file is enough. Own topics under /clustering/flic/, own tracks. The shared values (state, extrinsics, range,
+# map_removal, history) are copied from config/clustering.yaml: keep them equal to compare DBSCAN and FLIC fairly.
+# accumulation.* and dbscan.* are not used by FLIC (one range image per scan).
+flic_clustering_node:
+  ros__parameters:
+
+    topics:
+      input:
+        points: "/rms2/lidar/points"
+        state: "/filter/state_estimate"
+        points_reliable: true   # false if the LiDAR driver publishes best effort
+      output:
+        points: "/clustering/flic/points"
+        clusters: "/clustering/flic/clusters"
+        obstacles: "/clustering/flic/obstacles"
+        markers: "/clustering/flic/markers"
+        stats: "/clustering/flic/stats"
+        map_markers: "/clustering/flic/map_markers"
+        timing: "/clustering/flic/timing"
+        static_obstacles: "/clustering/flic/static_obstacles"
+        static_markers: "/clustering/flic/static_markers"
+
+    state:
+      buffer_duration: 1.0    # clouds arrive ~0.12 s after their stamp
+      max_time_offset: 0.20   # states come at 50 Hz: nearest one is <= 10 ms away
+
+    extrinsics:
+      fast_lio_to_body:
+        translation: [0.0, 0.0, 0.0]   # the LiDAR is taken as the drone's center
+        rotation:
+          [0.00000000, -0.02565353,  0.99967089,
+           0.99999986, -0.00052343, -0.00001343,
+           0.00052360,  0.99967076,  0.02565352]
+           
+    # distance to the LiDAR, as in scan_to_constraint; min drops the no-echo points at (0, 0, 0)
+    range:
+      min: 0.3
+      max: 7.0
+
+    # floor from the z histogram of each scan; with map removal off it takes over the floor
+    ground_removal:
+      enabled: false
+      bin_size: 0.05        # [m] histogram bin
+      search_height: 1.0    # [m] ground searched in the lowest 1 m of the scan
+      margin: 0.15          # [m] removed up to this above the floor (noise, slightly tilted floor)
+      min_points: 200       # fewer points in the fullest bin: no floor in view, nothing removed
+
+    # ceiling from the same histogram, from the top (lamps etc. hanging lower than margin stay)
+    ceiling_removal:
+      enabled: false
+      bin_size: 0.05        # [m] histogram bin
+      search_height: 1.0    # [m] ceiling searched in the highest 1 m of the scan
+      margin: 0.15          # [m] removed down to this below the ceiling
+      min_points: 200       # fewer points in the fullest bin: no ceiling, nothing removed
+
+    debug:
+      publish_timing: false   # time per processing step on topics.output.timing
+
+    # RViz drawing of the map (only the drawing, the map removal uses all obstacles)
+    map_visualization:
+      hide_ceiling: true    # leave out the ceiling for a view from above
+      ceiling_band: 1.0     # [m] obstacles starting within this of the map top are ceiling
+
+    map_removal:
+      enabled: true  # false: no offline map, all points are clustered
+      margin: 0.15   # [m], points this close outside a map obstacle are removed too
+
+    history:
+      num_measurements: 5     # per track
+      min_measurements: 3     # before the velocity is estimated
+      max_static_speed: 0.75   # [m/s], slower tracks are static
+      lidar_frequency: 10
+      min_matches: 3          # scans a track must be matched in before it is published
+      tentative_missed_scans: 1   # missed scans an unconfirmed track survives (lost scans)
+      track_timeout: 0.5      # [s], 5 scans at 10 Hz
+
+    # large, sparsely filled clusters (desks, chairs, ...) -> static patch boxes instead of one tracked box
+    static_regions:
+      enabled: true
+      max_fill_factor: 0.1   # fill factor below this ...
+      min_extent: 1.5        # ... and longest box side above this [m] -> static region
+      fill_voxel: 0.1        # [m] voxel for the fill factor
+      patch_rows: 8          # pixels per patch (rings)
+      patch_cols: 8          # pixels per patch (azimuth bins), 4 x 0.8 deg
+      depth: 0.3             # [m] box reaches this far behind the points
+      normal: "ray"          # "ray" (towards the LiDAR) or "surface" (PCA normal of the patch)
+      planarity: 0.05        # surface: planar if smallest eigenvalue / sum < this
+
+    # FLIC: range image of one scan (row = ring, column = azimuth bin), Hesai JT128 as in the bags
+    flic:
+      criterion: "angle"    # "euclidean" (distance_threshold) or "angle" (angle_threshold_deg)
+      distance_threshold: 0.1   # [m], neighbouring pixels closer than this are in the same cluster
+      angle_threshold_deg: 10.0 # [deg], angle: same cluster if beta is larger (small beta = depth jump)
+      search_cols: 2            # horizontal neighbours per side (bridges empty columns)
+      search_rows: 1            # vertical neighbours (bridges empty rings)
+      min_cluster_size: 15      # smaller clusters are noise
+      wrap_around: true         # column 0 and the last column are neighbours (360 deg)
+      image_rows: 128           # rings
+      image_cols: 450           # 360 deg / 0.8 deg
+
+    map:
+      path: "maps/Office2_new_lidar_obstacles.csv"  # relative to share/map_obstacles

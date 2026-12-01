@@ -1,6 +1,11 @@
 // Implementation of the offline map obstacles: CSV loading and the closed-shape check.
 #include "map_obstacles/map_obstacles.hpp"
 
+#include <Eigen/Geometry>
+#include <Eigen/LU>
+
+#include <utility>
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -109,6 +114,86 @@ std::vector<int> obstacleFeasibilityCheck(MapObstacles& map_obstacles, const dou
                                    }),
                     obstacles.end());
     return removed;
+}
+
+PolytopeMesh polytopeMesh(const std::vector<HalfPlane>& planes, const double eps) {
+    PolytopeMesh mesh;
+    const std::size_t m = planes.size();
+    if (m < 4) {
+        return mesh;  // fewer than 4 planes cannot enclose a volume
+    }
+    auto inside = [&](const Eigen::Vector3d& p) {
+        for (const HalfPlane& plane : planes) {
+            if (plane.normal.dot(p) + plane.offset > eps) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    // 1. corners: intersection of three planes (n_i . p = -offset_i), kept if inside all planes; duplicates merged
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = i + 1; j < m; ++j) {
+            for (std::size_t k = j + 1; k < m; ++k) {
+                Eigen::Matrix3d A;
+                A.row(0) = planes[i].normal.transpose();
+                A.row(1) = planes[j].normal.transpose();
+                A.row(2) = planes[k].normal.transpose();
+                if (std::abs(A.determinant()) < 1e-9) {
+                    continue;  // two of the planes are parallel (or the three share a line)
+                }
+                const Eigen::Vector3d p =
+                    A.partialPivLu().solve(Eigen::Vector3d(-planes[i].offset, -planes[j].offset, -planes[k].offset));
+                if (!inside(p)) {
+                    continue;
+                }
+                const bool known = std::any_of(mesh.vertices.begin(), mesh.vertices.end(),
+                                               [&](const Eigen::Vector3d& v) { return (v - p).norm() < 1e3 * eps; });
+                if (!known) {
+                    mesh.vertices.push_back(p);
+                }
+            }
+        }
+    }
+    if (mesh.vertices.size() < 4) {
+        mesh.vertices.clear();
+        return mesh;
+    }
+
+    // 2. faces: corners on each plane, sorted by angle around their center, as a triangle fan (outward winding)
+    std::set<std::pair<int, int>> edges;
+    for (const HalfPlane& plane : planes) {
+        std::vector<int> face;
+        Eigen::Vector3d center = Eigen::Vector3d::Zero();
+        for (int v = 0; v < static_cast<int>(mesh.vertices.size()); ++v) {
+            if (std::abs(plane.normal.dot(mesh.vertices[v]) + plane.offset) < 1e3 * eps) {
+                face.push_back(v);
+                center += mesh.vertices[v];
+            }
+        }
+        if (face.size() < 3) {
+            continue;  // the plane only touches the obstacle in an edge or a corner (redundant plane)
+        }
+        center /= static_cast<double>(face.size());
+        // in-plane basis: u perpendicular to the normal, w = n x u (counter-clockwise seen from outside)
+        Eigen::Vector3d u = plane.normal.unitOrthogonal();
+        const Eigen::Vector3d w = plane.normal.cross(u);
+        std::sort(face.begin(), face.end(), [&](int a, int b) {
+            const Eigen::Vector3d da = mesh.vertices[a] - center, db = mesh.vertices[b] - center;
+            return std::atan2(w.dot(da), u.dot(da)) < std::atan2(w.dot(db), u.dot(db));
+        });
+        for (std::size_t t = 1; t + 1 < face.size(); ++t) {
+            mesh.triangles.push_back({face[0], face[t], face[t + 1]});
+        }
+        for (std::size_t t = 0; t < face.size(); ++t) {
+            const int a = face[t], b = face[(t + 1) % face.size()];
+            edges.emplace(std::min(a, b), std::max(a, b));
+        }
+    }
+    for (const auto& [a, b] : edges) {
+        mesh.edges.push_back({a, b});
+    }
+    return mesh;
 }
 
 }  // namespace map_obstacles

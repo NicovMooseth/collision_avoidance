@@ -202,6 +202,41 @@ void updateMotion(LidarObstacle& obstacle, const ClusteringParams& params);
 /// @param margin [m], >= 0
 void removeKnownPoints(const MapObstacles& obstacles, std::vector<Eigen::Vector3d>& points, double margin);
 
+/// @brief Which points lie inside a known obstacle, or up to margin outside it (as removeKnownPoints), without removing
+///        them: keeps the point indices (needed by FLIC, whose range image refers to the points by index).
+/// @return true = known (would be removed by removeKnownPoints), one entry per point
+std::vector<bool> knownPointMask(const MapObstacles& obstacles, const std::vector<Eigen::Vector3d>& points,
+                                 double margin);
+
+/// Removal of a horizontal surface (floor or ceiling) from the z histogram of one scan (world frame, z up), see
+/// groundPointMask / ceilingPointMask. The same parameters for both directions.
+struct SurfaceRemovalParams {
+    double bin_size = 0.05;        ///< height of one histogram bin [m]
+    double search_height = 1.0;    ///< the surface is searched in this height from the lowest / highest points [m]
+    double margin = 0.15;          ///< points up to this from the surface height (towards the room) belong to it [m]
+    std::size_t min_points = 200;  ///< the fullest bin needs this many points to count as the surface [-]
+};
+
+/// @brief Which points are ground. The lowest points (1st percentile of z, ignores single outliers below the floor)
+///        start a histogram of z over search_height upwards in bins of bin_size; its fullest bin is the ground (a
+///        floor is the largest horizontal surface near the bottom). Points below its center + margin are ground,
+///        including reflections below the floor. If the fullest bin has fewer than min_points points, there is no
+///        ground in the scan and nothing is marked.
+/// @param points world frame, z up
+/// @param[out] ground_height optional: center of the ground bin [m], NaN if no ground was found
+/// @return true = ground, one entry per point
+std::vector<bool> groundPointMask(const std::vector<Eigen::Vector3d>& points, const SurfaceRemovalParams& params,
+                                  double* ground_height = nullptr);
+
+/// @brief Which points are ceiling: groundPointMask from the top. The highest points (99th percentile of z) start the
+///        histogram downwards over search_height; its fullest bin is the ceiling, points above its center - margin are
+///        ceiling. Nothing is marked if the fullest bin has fewer than min_points points (no ceiling, e.g. outdoors).
+/// @param points world frame, z up
+/// @param[out] ceiling_height optional: center of the ceiling bin [m], NaN if no ceiling was found
+/// @return true = ceiling, one entry per point
+std::vector<bool> ceilingPointMask(const std::vector<Eigen::Vector3d>& points, const SurfaceRemovalParams& params,
+                                   double* ceiling_height = nullptr);
+
 /// @brief DBSCAN: the label of each point, NOISE (0) or a cluster id (1, 2, ...).
 ///        params.eps [m]: neighbourhood radius; params.min_points: neighbours of a core point, itself included.
 std::vector<int> dbscan_fast(const std::vector<Eigen::Vector3d>& points, const ClusteringParams& params);

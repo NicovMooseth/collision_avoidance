@@ -8,12 +8,14 @@ clustering_node:
       input:
         points: "/rms2/lidar/points"
         state: "/filter/state_estimate"
+        points_reliable: true   # false if the LiDAR driver publishes best effort
       output:
         points: "/clustering/points"
         clusters: "/clustering/clusters"
         obstacles: "/clustering/obstacles"
         markers: "/clustering/markers"
         stats: "/clustering/stats"
+        map_markers: "/clustering/map_markers"
 
     state:
       buffer_duration: 1.0    # clouds arrive ~0.12 s after their stamp
@@ -36,7 +38,29 @@ clustering_node:
     accumulation:
       num_scans: 3
 
+    # floor from the z histogram of each scan; with map removal off it takes over the floor
+    ground_removal:
+      enabled: true
+      bin_size: 0.05        # [m] histogram bin
+      search_height: 1.0    # [m] ground searched in the lowest 1 m of the scan
+      margin: 0.15          # [m] removed up to this above the floor (noise, slightly tilted floor)
+      min_points: 200       # fewer points in the fullest bin: no floor in view, nothing removed
+
+    # ceiling from the same histogram, from the top (lamps etc. hanging lower than margin stay)
+    ceiling_removal:
+      enabled: true
+      bin_size: 0.05        # [m] histogram bin
+      search_height: 1.0    # [m] ceiling searched in the highest 1 m of the scan
+      margin: 0.15          # [m] removed down to this below the ceiling
+      min_points: 200       # fewer points in the fullest bin: no ceiling, nothing removed
+
+    # RViz drawing of the map (only the drawing, the map removal uses all obstacles)
+    map_visualization:
+      hide_ceiling: true    # leave out the ceiling for a view from above
+      ceiling_band: 1.0     # [m] obstacles starting within this of the map top are ceiling
+
     map_removal:
+      enabled: true  # false: no offline map, all points are clustered
       margin: 0.15   # [m], points this close outside a map obstacle are removed too
 
     dbscan:
@@ -46,7 +70,8 @@ clustering_node:
     history:
       num_measurements: 5     # per track
       min_measurements: 3     # before the velocity is estimated
-      max_static_speed: 0.5   # [m/s], slower tracks are static
+      max_static_speed: 0.75   # [m/s], slower tracks are static
       lidar_frequency: 10
       min_matches: 3          # scans a track must be matched in before it is published
+      tentative_missed_scans: 1   # missed scans an unconfirmed track survives (lost scans)
       track_timeout: 0.5      # [s], 5 scans at 10 Hz

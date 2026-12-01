@@ -12,6 +12,7 @@
 
 #include <Eigen/Core>
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,22 @@ MapObstacles loadMapObstacles(const std::string& path, double horizontal_tol_deg
 /// @param obstacle normals of unit length, out of the obstacle
 /// @param horizontal_tol_deg [deg] max angle of a top / bottom normal from vertical
 bool isClosedObstacle(const MapObstacle& obstacle, double horizontal_tol_deg = 5.0);
+
+/// Surface of a convex obstacle, e.g. for drawing it (RViz).
+struct PolytopeMesh {
+    std::vector<Eigen::Vector3d> vertices;      ///< corners, map frame
+    std::vector<std::array<int, 3>> triangles;  ///< indices into vertices, counter-clockwise seen from outside
+    std::vector<std::array<int, 2>> edges;      ///< indices into vertices, each edge once
+};
+
+/// @brief Corners, faces (as triangles) and edges of the convex obstacle given by its half-planes.
+///        Corners: intersection points of three planes that lie inside all other planes. Faces: per plane its
+///        corners, sorted by angle around their center (a convex polygon), as a triangle fan.
+///        An empty or unbounded region gives an empty mesh. Meant to run once per map (a few hundred 3x3 systems
+///        per obstacle with ~15 planes).
+/// @param planes unit normals out of the obstacle (HalfPlane convention)
+/// @param eps [m] tolerance for "on the plane" / "inside"
+PolytopeMesh polytopeMesh(const std::vector<HalfPlane>& planes, double eps = 1e-6);
 
 /// @brief Remove the obstacles that are not closed (isClosedObstacle) from map_obstacles (in place).
 /// @return IDs of the removed obstacles, in their original order

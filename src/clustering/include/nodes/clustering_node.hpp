@@ -14,6 +14,7 @@
 #include "clustering/clustering.hpp"
 #include "clustering/clustering_parameters.hpp"
 #include "clustering/map_parameters.hpp"
+#include "nodes/node_common.hpp"
 
 #include <deque>
 #include <memory>
@@ -70,20 +71,18 @@ class ClusteringNode : public rclcpp::Node {
         rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_sub_;
         rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr state_sub_;
 
-        /// Recent drone poses (stamp, body -> world), oldest first.
-        std::deque<std::pair<rclcpp::Time, Eigen::Isometry3d>> pose_buffer_;
+        clustering_nodes::PoseBuffer pose_buffer_;  ///< recent drone poses, to look up the pose at scan time
         /// frame_id of the state estimate (the world frame, "map" in the bag); the frame of the map and of the
         /// transformed points.
         std::string world_frame_;
 
         Eigen::Isometry3d T_BS_;
 
-        /// Tracked LiDAR obstacles, each with its own measurement history (LidarObstacle::history). Tracks not
-        /// seen for history.track_timeout seconds are deleted.
-        clustering::LidarObstacles tracks_;
-        int next_track_id_ = 0;  ///< ID of the next new track
-        int num_confirmed_total_ = 0;  ///< tracks confirmed since the start (statistics)
+        /// Tracked LiDAR obstacles (each with its own measurement history), next ID and statistics counters
+        clustering_nodes::TrackerState tracker_;
         clustering::ClusteringParams clustering_params_;  ///< library parameters, filled from params_ once
+        clustering::SurfaceRemovalParams ground_params_;   ///< from params_.ground_removal
+        clustering::SurfaceRemovalParams ceiling_params_;  ///< from params_.ceiling_removal
 
         /// Points of the last scans after removing the map obstacles (scan stamp [s], points in the world frame),
         /// oldest first: at most accumulation.num_scans scans. Points stay where they were measured (no motion
@@ -95,5 +94,6 @@ class ClusteringNode : public rclcpp::Node {
         rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr cluster_pub_;
         rclcpp::Publisher<collision_avoidance_msgs::msg::LidarObstacleArray>::SharedPtr obstacle_pub_;
         rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;
+        std::unique_ptr<clustering_nodes::MapMarkerPublisher> map_marker_pub_;  ///< offline map for RViz (if loaded)
         rclcpp::Publisher<collision_avoidance_msgs::msg::TrackingStats>::SharedPtr stats_pub_;
 };

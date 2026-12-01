@@ -1,0 +1,10 @@
+nx,ny,nz,offset,obstacle
+# max side: normal +axis, offset -max; min side: normal -axis, offset +min.
+# obstacle 0: box 4 x 4 x 1 m, x -2..2, y -2..2, z 2..3, center (0, 0, 2.5)
+1.0,0.0,0.0,-8.0,0
+-1.0,0.0,0.0,6.0,0
+0.0,1.0,0.0,-20.0,0
+0.0,-1.0,0.0,-20.0,0
+0.0,0.0,1.0,-20.0,0
+0.0,0.0,-1.0,-20.0,0
+
