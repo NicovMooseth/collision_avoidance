@@ -21,6 +21,7 @@ find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(visualization_msgs REQUIRED)
 find_package(collision_avoidance_msgs REQUIRED)
 find_package(generate_parameter_library REQUIRED)
 find_package(qpmad REQUIRED)
@@ -46,7 +47,7 @@ add_executable(cbf_app
 )
 target_link_libraries(cbf_app ${PROJECT_NAME}_core cbf_parameters map_obstacles::map_obstacles_core)
 ament_target_dependencies(cbf_app
-  rclcpp ament_index_cpp sensor_msgs nav_msgs geometry_msgs collision_avoidance_msgs qpmad)
+  rclcpp ament_index_cpp sensor_msgs nav_msgs geometry_msgs visualization_msgs collision_avoidance_msgs qpmad)
 
 install(TARGETS cbf_app DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch/ DESTINATION share/${PROJECT_NAME}/launch)

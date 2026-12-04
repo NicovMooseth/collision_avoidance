@@ -16,6 +16,7 @@
 #include <cmath>
 #include <limits>
 #include <exception>
+#include <utility>
 
 using namespace ekf_estimator;
 
@@ -132,44 +133,153 @@ namespace {
         return {gain * n.transpose(), v_n + gain * n.dot(drag_term(v, model_params)) - bf_params.alpha * h, h};
     }
 
+    /// @brief Row of an obstacle with h_obs = max_i h_i: the row of the active plane (largest h_i).
+    ///        Switches between planes at the edges of the obstacle.
+    /// @param plane_rows rows of all planes of the obstacle, from planeRow(); not empty
+    /// @return row of the plane with the largest h (its h is h_obs)
+    PlaneRow maxHRow(const std::vector<PlaneRow>& plane_rows) {
+        return *std::max_element(plane_rows.begin(), plane_rows.end(),
+                                 [](const PlaneRow& a, const PlaneRow& b) { return a.h < b.h; });
+    }
+
+    /// @brief Row of an obstacle with the smooth max (Log-Sum-Exp) of its planes:
+    ///          h_obs = 1/k log(sum_i exp(k h_i)) - log(m)/k,   max_i h_i - log(m)/k <= h_obs <= max_i h_i
+    ///        h_obs >= 0 still implies the drone is outside the obstacle (conservative by at most log(m)/k).
+    ///        The gradient of h_obs is the softmax w_i = exp(k h_i) / sum_j exp(k h_j), so with
+    ///        h_i_dot = A_i a - d_i and d_i = b_i + alpha h_i (planeRow), h_obs_dot >= -alpha h_obs becomes
+    ///          (sum_i w_i A_i) a  >=  sum_i w_i d_i - alpha h_obs
+    ///        The exponentials are shifted by max_i h_i (no overflow). One plane gives the plane row itself.
+    /// @param plane_rows rows of all planes of the obstacle, from planeRow(); not empty
+    /// @param bf_params barrier function parameters (alpha, k_lse)
+    /// @param[out] weights optional: the softmax weight w_i of each plane (for FilterDebug), nullptr = not needed
+    /// @return combined row A, b and h = h_obs
+    PlaneRow lseRow(const std::vector<PlaneRow>& plane_rows, const BarrierFunctionParams& bf_params,
+                    std::vector<double>* weights = nullptr) {
+        const double k = bf_params.k_lse;
+        const double h_max = maxHRow(plane_rows).h;
+
+        double sum_exp = 0.0;  // sum_i exp(k (h_i - h_max)), >= 1
+        for (const PlaneRow& r : plane_rows) {
+            sum_exp += std::exp(k * (r.h - h_max));
+        }
+        const double m = static_cast<double>(plane_rows.size());
+        const double h_obs = h_max + (std::log(sum_exp) - std::log(m)) / k;
+
+        Eigen::RowVector3d A_obs = Eigen::RowVector3d::Zero();
+        double d_obs = 0.0;  // sum_i w_i d_i
+        if (weights) {
+            weights->clear();
+        }
+        for (const PlaneRow& r : plane_rows) {
+            const double w = std::exp(k * (r.h - h_max)) / sum_exp;
+            A_obs += w * r.A;
+            d_obs += w * (r.b + bf_params.alpha * r.h);
+            if (weights) {
+                weights->push_back(w);
+            }
+        }
+        return {A_obs, d_obs - bf_params.alpha * h_obs, h_obs};
+    }
+
+    /// @brief Barrier of one obstacle for FilterDebug: active plane, weights and the planes moved out to h = 0.
+    ///
+    ///        h_i = n·p + offset - margin_i (compute_h), so at x_hat the boundary h_i = 0 of plane i is the same plane
+    ///        moved out by margin_i = n·p_hat + offset - h_i, i.e. with offset' = offset - margin_i = h_i - n·p_hat.
+    ///        LSE: h_obs is about h_max - log(m)/k on the faces, so its boundary lies a further log(m)/k out
+    ///        (exact away from the edges, the true boundary is rounded at the edges).
+    ///        velocity_margin_i = margin_i - r_safety is the part of the margin that comes from the velocity.
+    /// @param obstacle the obstacle whose plane_rows were computed
+    /// @param obstacle_index index of the obstacle in the obstacles of safety_filter()
+    /// @param plane_rows rows of its planes, from planeRow(); not empty, same order as obstacle.planes
+    /// @param row combined row of the obstacle (maxHRow() or lseRow()), for h_obs
+    /// @param weights weight of each plane in row (LSE softmax); empty = one-hot on the active plane (max_h)
+    /// @param p_hat predicted position of the drone
+    /// @param bf_params barrier function parameters (method, k_lse, r_safety)
+    ObstacleBarrier obstacleBarrier(const Obstacle& obstacle, std::size_t obstacle_index,
+                                    const std::vector<PlaneRow>& plane_rows, const PlaneRow& row,
+                                    std::vector<double> weights, const Eigen::Vector3d& p_hat,
+                                    const BarrierFunctionParams& bf_params) {
+        ObstacleBarrier barrier;
+        barrier.obstacle_index = obstacle_index;
+        barrier.h_obs = row.h;
+        barrier.weights = std::move(weights);
+
+        const double lse_shift = bf_params.method == BarrierMethod::LSE
+                                     ? std::log(static_cast<double>(plane_rows.size())) / bf_params.k_lse
+                                     : 0.0;
+        barrier.boundary.reserve(plane_rows.size());
+        barrier.velocity_margin.reserve(plane_rows.size());
+        for (std::size_t i = 0; i < plane_rows.size(); ++i) {
+            if (plane_rows[i].h > plane_rows[barrier.active].h) {
+                barrier.active = i;
+            }
+            const HalfPlane& plane = obstacle.planes[i];
+            const double margin = plane.normal.dot(p_hat) + plane.offset - plane_rows[i].h;
+            HalfPlane moved = plane;
+            moved.offset = plane.offset - margin - lse_shift;
+            barrier.boundary.push_back(moved);
+            barrier.velocity_margin.push_back(margin - bf_params.r_safety);
+        }
+        if (barrier.weights.empty()) {
+            barrier.weights.assign(plane_rows.size(), 0.0);
+            barrier.weights[barrier.active] = 1.0;
+        }
+        return barrier;
+    }
+
     /// @brief One linear row per obstacle of the CBF condition h_obs_dot >= -alpha * h_obs, in the acceleration a.
     ///
     ///        The drone is outside a convex obstacle iff it is on the free side of at least one of its planes, so
-    ///        the barrier function of the obstacle is h_obs = max_i h_i (one constraint per obstacle, not per plane).
+    ///        the barrier function of the obstacle is a max over its planes (one constraint per obstacle, not per
+    ///        plane): maxHRow() (hard max) or lseRow() (smooth max), chosen by bf_params.method.
     ///
-    ///        TODO(obstacle reduction): for now the row of the active plane (largest h_i) is used. It switches
-    ///        between planes at the edges of the obstacle. Alternative: smooth max, e.g.
-    ///          h_obs = 1/k log(sum_i exp(k h_i)) - log(m)/k   (<= max_i h_i, i.e. conservative)
-    ///        with A, b the softmax(k h_i)-weighted sum of the plane rows.
     ///        TODO(moving obstacles): Obstacle::velocity is not used yet (relative velocity v - v_obs in h and h_dot).
     /// @param x predicted state of the drone (x_hat)
     /// @param obstacles convex obstacles, world frame
     /// @param model_params drone model parameters (drag coefficient)
-    /// @param bf_params barrier function parameters (alpha, t_reaction, r_safety)
+    /// @param bf_params barrier function parameters (alpha, t_reaction, r_safety, method, k_lse)
     /// @param a_max [m/s^2] maximum deceleration, from max_acceleration()
+    /// @param[out] debug optional: one ObstacleBarrier per row is appended (obstacleBarrier()), nullptr = skipped
     /// @return rows A (k x 3) and b (k), with k <= obstacles.size() (obstacles without planes are skipped)
     CbfRows buildCbfRows(const StateVec& x, const std::vector<Obstacle>& obstacles,
-                         const ModelParams& model_params, const BarrierFunctionParams& bf_params, double a_max) {
+                         const ModelParams& model_params, const BarrierFunctionParams& bf_params, double a_max,
+                         FilterDebug* debug = nullptr) {
 
         // allocate for the worst case (one row per obstacle), shrink to the used rows at the end
         CbfRows rows;
         rows.A.resize(static_cast<Eigen::Index>(obstacles.size()), 3);
         rows.b.resize(static_cast<Eigen::Index>(obstacles.size()));
         Eigen::Index count = 0;  // number of rows filled so far
-        for (const Obstacle& obstacle : obstacles) {
+        std::vector<PlaneRow> plane_rows;  // rows of the planes of one obstacle, reused for every obstacle
+        std::vector<double> weights;       // weight of each plane in the row, only filled for debug
+        for (std::size_t o = 0; o < obstacles.size(); ++o) {
+            const Obstacle& obstacle = obstacles[o];
             if (obstacle.planes.empty()) {
                 continue;
             }
-            // active plane: the one with the largest h (h_obs = max_i h_i)
-            PlaneRow active = planeRow(x, obstacle.planes.front(), model_params, bf_params, a_max);
-            for (std::size_t i = 1; i < obstacle.planes.size(); ++i) {
-                PlaneRow row = planeRow(x, obstacle.planes[i], model_params, bf_params, a_max);
-                if (row.h > active.h) {
-                    active = row;
-                }
+            plane_rows.clear();
+            for (const HalfPlane& plane : obstacle.planes) {
+                plane_rows.push_back(planeRow(x, plane, model_params, bf_params, a_max));
             }
-            rows.A.row(count) = active.A;
-            rows.b(count) = active.b;
+            
+            // compute CbfRow based on desired method
+            PlaneRow row;
+            if (bf_params.method == BarrierMethod::LSE) {
+                row = lseRow(plane_rows, bf_params, debug ? &weights : nullptr);
+            } else {
+                row = maxHRow(plane_rows);
+            }
+
+            if (debug) {
+                if (bf_params.method != BarrierMethod::LSE) {
+                    weights.clear();  // max_h: obstacleBarrier() sets the one-hot weights of the active plane
+                }
+                debug->barriers.push_back(
+                    obstacleBarrier(obstacle, o, plane_rows, row, weights, x.segment<3>(PX), bf_params));
+            }
+
+            rows.A.row(count) = row.A;
+            rows.b(count) = row.b;
             ++count;
         }
         // drop the unused rows of the skipped obstacles
@@ -319,12 +429,16 @@ namespace {
     // Public entry point, documented in cbf_filter.hpp.
     bool safety_filter(const StateVec& x, const std::vector<Obstacle>& obstacles, const std::deque<InputVec>& u_sent,
                        const InputVec& u_ref, InputVec& u, const DroneModel& model, const BarrierFunctionParams& bf_params,
-                       double& slack, int& num_rows) {
+                       double& slack, int& num_rows, FilterDebug* debug) {
 
         // 1. state at which the new command acts, 2. one CBF row per obstacle
         const StateVec& x_hat = estimate_state(x, model, u_sent, bf_params.dt);
         const double a_max = max_acceleration(bf_params, model.params());  // reachable in every direction, from max_tilt
-        CbfRows rows = buildCbfRows(x_hat, obstacles, model.params(), bf_params, a_max);  // in a_W
+        if (debug) {
+            debug->p_hat = x_hat.segment<3>(PX);
+            debug->barriers.clear();
+        }
+        CbfRows rows = buildCbfRows(x_hat, obstacles, model.params(), bf_params, a_max, debug);  // in a_W
         rotateRowsToBody(rows, x_hat(YAW));  // the QP solves for a_B, the frame of the tilt commands
 
         num_rows = static_cast<int>(rows.b.size());

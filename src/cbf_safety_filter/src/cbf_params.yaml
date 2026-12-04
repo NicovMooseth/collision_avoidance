@@ -33,6 +33,14 @@ cbf:
         read_only: true
         validation:
           not_empty<>: null
+          
+      constraint_marker:
+        type: "string"
+        default_value: "collision_avoidance/constraint_marker"
+        description: "MarkerArray with the CBF boundary (h = 0) of every obstacle, published only while subscribed"
+        read_only: true
+        validation:
+          not_empty<>: null
 
   barrier_function:
     R_SAFETY:
@@ -74,6 +82,22 @@ cbf:
       type: double
       default_value: 0.0667
       description: "Command period (15 Hz on /control_input/mux): each sent input is applied for DT in the state prediction [s]"
+      validation:
+        gt<>: [0.0]
+    
+    METHOD:
+      type: string
+      default_value: "max_h"
+      description: "How the planes of an obstacle are combined into its barrier function: 'max_h' (plane with the largest h) or 'LSE' (smooth max, Log-Sum-Exp)"
+      read_only: true
+      validation:
+        one_of<>: [["max_h", "LSE"]]
+
+    K_LSE:
+      type: double
+      default_value: 10.0
+      description: "Sharpness of the LSE smooth max (METHOD 'LSE'): h_obs is at most log(m)/K_LSE below max_i h_i (m planes) [1/m]"
+      read_only: true
       validation:
         gt<>: [0.0]
 
@@ -122,6 +146,19 @@ cbf:
       description: "Transport delay from command sent to drone reacting [s]"
       validation:
         gt<>: [0.0]
+
+  visualization:
+    MARKER_H_MAX:
+      type: double
+      default_value: 1.0
+      description: "Only obstacles with h_obs below this value get a CBF boundary marker (the closest / most relevant ones) [m]"
+      read_only: true
+
+    MARKER_DISTANCE:
+      type: double
+      default_value: 0.2
+      description: "Distance of the boundary marker to its obstacle at rest [m]. Replaces the fixed part of the margin (R_SAFETY, and log(m)/K_LSE for LSE) in the drawing only, the velocity part is kept, so the marker still grows towards the faces the drone approaches. Negative: draw the true CBF boundary (h = 0)."
+      read_only: true
 
   map:
     path:
