@@ -1,6 +1,7 @@
 #include "clustering/clustering.hpp"
 
 #include <Eigen/Core>
+#include <Eigen/Eigenvalues>
 
 #include <algorithm>
 #include <cmath>
@@ -67,85 +68,49 @@ std::vector<bool> knownPointMask(const MapObstacles& obstacles, const std::vecto
 
 // BOX FIT
 
-std::vector<Eigen::Vector2d> convexHull2d(std::vector<Eigen::Vector2d> points) {
-    // > 0: o -> a -> b turns left (counter-clockwise), < 0: right, 0: collinear
-    auto cross = [](const Eigen::Vector2d& o, const Eigen::Vector2d& a, const Eigen::Vector2d& b) {
-        return (a.x() - o.x()) * (b.y() - o.y()) - (a.y() - o.y()) * (b.x() - o.x());
-    };
-    // sort with increasing x (increasing y if same x)
-    std::sort(points.begin(), points.end(), [](const Eigen::Vector2d& a, const Eigen::Vector2d& b) {
-        return a.x() < b.x() || (a.x() == b.x() && a.y() < b.y());
-    });
-    points.erase(std::unique(points.begin(), points.end()), points.end());
-    if (points.size() < 3) {
-        return points;
+Eigen::Vector2d horizontalMainAxis(const std::vector<Eigen::Vector3d>& points) {
+    Eigen::Vector2d mean = Eigen::Vector2d::Zero();
+    for (const auto& p : points) {
+        mean += p.head<2>();
     }
-
-    std::vector<Eigen::Vector2d> hull(2 * points.size());
-    std::size_t k = 0;
-    // lower hull, left -> right: drop the last point while it does not make a left turn
-    for (std::size_t i = 0; i < points.size(); ++i) {
-        while (k >= 2 && cross(hull[k - 2], hull[k - 1], points[i]) <= 0) {
-            --k;
-        }
-        hull[k++] = points[i];
+    mean /= static_cast<double>(points.size());
+    Eigen::Matrix2d cov = Eigen::Matrix2d::Zero();
+    for (const auto& p : points) {
+        const Eigen::Vector2d d = p.head<2>() - mean;
+        cov += d * d.transpose();
     }
-    // upper hull, right -> left (the last point of the lower hull is its first point)
-    const std::size_t lower = k + 1;
-    for (std::size_t i = points.size() - 1; i-- > 0;) {
-        while (k >= lower && cross(hull[k - 2], hull[k - 1], points[i]) <= 0) {
-            --k;
-        }
-        hull[k++] = points[i];
+    Eigen::Vector2d u = Eigen::Vector2d::UnitX();  // a single point or all points above each other: any direction
+    if (cov.trace() > 1e-12) {
+        const Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> solver(cov);
+        u = solver.eigenvectors().col(1).normalized();  // eigenvalues ascending: col(1) = largest
     }
-    hull.resize(k - 1);  // the last point is the first one again
-    return hull;
+    return u;
 }
 
 std::vector<HalfPlane> fitAlignedBox(const std::vector<Eigen::Vector3d>& points, const ClusteringParams& params) {
     if (points.empty()) {
         throw std::invalid_argument("fitAlignedBox: no points");
     }
-    const double inf = std::numeric_limits<double>::infinity();
+    // horizontal orientation: PCA of the x, y coordinates, u = direction of the largest spread
+    return fitAlignedBox(points, horizontalMainAxis(points), params);
+}
 
-    std::vector<Eigen::Vector2d> xy;
-    xy.reserve(points.size());
-    double z_min = inf, z_max = -inf;
+std::vector<HalfPlane> fitAlignedBox(const std::vector<Eigen::Vector3d>& points, const Eigen::Vector2d& u,
+                                     const ClusteringParams& params) {
+    if (points.empty()) {
+        throw std::invalid_argument("fitAlignedBox: no points");
+    }
+    const double inf = std::numeric_limits<double>::infinity();
+    const Eigen::Vector2d w(-u.y(), u.x());  // u rotated by +90 deg
+
+    // extent along u, w and z
+    double u_min = inf, u_max = -inf, w_min = inf, w_max = -inf, z_min = inf, z_max = -inf;
     for (const auto& p : points) {
-        xy.push_back(p.head<2>());
+        const Eigen::Vector2d q = p.head<2>();
+        u_min = std::min(u_min, u.dot(q));  u_max = std::max(u_max, u.dot(q));
+        w_min = std::min(w_min, w.dot(q));  w_max = std::max(w_max, w.dot(q));
         z_min = std::min(z_min, p.z());
         z_max = std::max(z_max, p.z());
-    }
-    const std::vector<Eigen::Vector2d> hull = convexHull2d(std::move(xy));
-
-    // extent of the hull along u and the perpendicular w = u rotated by +90 deg
-    struct Frame {
-        Eigen::Vector2d u, w;
-        double u_min, u_max, w_min, w_max;
-    };
-    auto frame = [&hull, inf](const Eigen::Vector2d& u) {
-        Frame f{u, Eigen::Vector2d(-u.y(), u.x()), inf, -inf, inf, -inf};
-        for (const auto& q : hull) {
-            f.u_min = std::min(f.u_min, f.u.dot(q));  f.u_max = std::max(f.u_max, f.u.dot(q));
-            f.w_min = std::min(f.w_min, f.w.dot(q));  f.w_max = std::max(f.w_max, f.w.dot(q));
-        }
-        return f;
-    };
-
-    // the smallest rectangle around a convex polygon has one side along one of its edges: try every edge
-    Frame best = frame(Eigen::Vector2d::UnitX());  // fallback for a single point
-    double best_area = inf;
-    for (std::size_t i = 0; i < hull.size(); ++i) {
-        const Eigen::Vector2d edge = hull[(i + 1) % hull.size()] - hull[i];
-        if (edge.norm() < 1e-9) {
-            continue;
-        }
-        const Frame f = frame(edge.normalized());
-        const double area = (f.u_max - f.u_min) * (f.w_max - f.w_min);
-        if (area < best_area) {
-            best_area = area;
-            best = f;
-        }
     }
 
     // flat clusters (a wall, a table top) and single points get at least min_size per side
@@ -154,21 +119,21 @@ std::vector<HalfPlane> fitAlignedBox(const std::vector<Eigen::Vector3d>& points,
         lo -= grow;
         hi += grow;
     };
-    widen(best.u_min, best.u_max);
-    widen(best.w_min, best.w_max);
+    widen(u_min, u_max);
+    widen(w_min, w_max);
     widen(z_min, z_max);
 
     // free side n·p + offset >= 0: the face at s = s_max has n = +axis, offset = -s_max,
     // the face at s = s_min has n = -axis, offset = +s_min
-    const Eigen::Vector3d U(best.u.x(), best.u.y(), 0.0);
-    const Eigen::Vector3d W(best.w.x(), best.w.y(), 0.0);
+    const Eigen::Vector3d U(u.x(), u.y(), 0.0);
+    const Eigen::Vector3d W(w.x(), w.y(), 0.0);
     const Eigen::Vector3d Z = Eigen::Vector3d::UnitZ();
     std::vector<HalfPlane> box;
     box.reserve(6);
-    box.push_back(HalfPlane{U, -best.u_max});   // side at u_max
-    box.push_back(HalfPlane{-U, best.u_min});   // side at u_min
-    box.push_back(HalfPlane{W, -best.w_max});   // side at w_max
-    box.push_back(HalfPlane{-W, best.w_min});   // side at w_min
+    box.push_back(HalfPlane{U, -u_max});   // side at u_max
+    box.push_back(HalfPlane{-U, u_min});   // side at u_min
+    box.push_back(HalfPlane{W, -w_max});   // side at w_max
+    box.push_back(HalfPlane{-W, w_min});   // side at w_min
     box.push_back(HalfPlane{Z, -z_max});        // top
     box.push_back(HalfPlane{-Z, z_min});        // bottom
     return box;
@@ -204,49 +169,96 @@ void updateTime(LidarObstacle& obstacle, const double stamp) {
 
 void updatePlanes(LidarObstacle& obstacle, const std::vector<Eigen::Vector3d>& cluster_points,
                   const ClusteringParams& params) {
-    obstacle.planes = fitAlignedBox(cluster_points, params);
+    // footprint of a box from fitAlignedBox: side lengths along u (planes 0, 1) and w (planes 2, 3)
+    auto footprint = [](const std::vector<HalfPlane>& box) {
+        return (-box[0].offset - box[1].offset) * (-box[2].offset - box[3].offset);
+    };
+    const Eigen::Vector2d pca_axis = horizontalMainAxis(cluster_points);
+    std::vector<HalfPlane> pca_box = fitAlignedBox(cluster_points, pca_axis, params);
+    if (obstacle.axis.squaredNorm() > 0.0) {
+        std::vector<HalfPlane> kept_box = fitAlignedBox(cluster_points, obstacle.axis, params);
+        if (footprint(kept_box) <= (1.0 + params.reorient_ratio) * footprint(pca_box)) {
+            obstacle.planes = std::move(kept_box);
+            return;
+        }
+    }
+    obstacle.axis = pca_axis;
+    obstacle.planes = std::move(pca_box);
 }
 
-// Least-squares line through the centers over time, c(t) = mean_center + v (t - mean_stamp). Uses every
-// measurement of the history, so it is less noisy than (newest - oldest) / dt and handles irregular time steps
-// (skipped scans, occlusions).
-void updateMotion(LidarObstacle& obstacle, const ClusteringParams& params) {
-    const auto& history = obstacle.history;
+namespace {
 
+/// Slope of the least-squares line x(t) through the values (per component); false if all stamps are (nearly) equal.
+bool lsSlope(const std::vector<double>& t, const std::vector<Eigen::Vector3d>& x, Eigen::Vector3d& slope) {
+    double mean_t = 0.0;
+    Eigen::Vector3d mean_x = Eigen::Vector3d::Zero();
+    for (std::size_t k = 0; k < t.size(); ++k) {
+        mean_t += t[k];
+        mean_x += x[k];
+    }
+    mean_t /= static_cast<double>(t.size());
+    mean_x /= static_cast<double>(t.size());
+    double var = 0.0;
+    Eigen::Vector3d cov = Eigen::Vector3d::Zero();
+    for (std::size_t k = 0; k < t.size(); ++k) {
+        var += (t[k] - mean_t) * (t[k] - mean_t);
+        cov += (t[k] - mean_t) * (x[k] - mean_x);
+    }
+    if (var < 1e-9) {
+        return false;
+    }
+    slope = cov / var;
+    return true;
+}
+
+}  // namespace
+
+// Least-squares lines over time use every (usable) measurement of the history, so they are less noisy than
+// (newest - oldest) / dt and handle irregular time steps (skipped scans, occlusions).
+void updateMotion(LidarObstacle& obstacle, const ClusteringParams& params) {
     // default: not enough information for a velocity -> static
     obstacle.v = Eigen::Vector3d::Zero();
     obstacle.motion = 0;
-
     const std::size_t min_measurements = std::max<std::size_t>(2, params.min_measurements);
-    if (history.size() < min_measurements) {
+    if (obstacle.history.empty()) {
         return;
     }
 
-    // mean stamp and mean center of the history
-    double mean_stamp = 0.0;
-    Eigen::Vector3d mean_center = Eigen::Vector3d::Zero();
-    for (const Measurement& measurement : history) {
-        mean_stamp += measurement.stamp;
-        mean_center += measurement.center;
+    Eigen::Vector3d v = Eigen::Vector3d::Zero();
+    std::vector<double> t;
+    if (params.velocity_method == VelocityMethod::Centroid) {
+        std::vector<Eigen::Vector3d> centers;
+        for (const Measurement& m : obstacle.history) {
+            t.push_back(m.stamp);
+            centers.push_back(m.center);
+        }
+        if (t.size() < min_measurements || !lsSlope(t, centers, v)) {
+            return;
+        }
+    } else {
+        // latest measurements with the current box axis (faces of another frame are not comparable)
+        const Eigen::Vector2d axis = obstacle.history.back().axis;
+        std::vector<Eigen::Vector3d> lo, hi;
+        for (auto it = obstacle.history.rbegin(); it != obstacle.history.rend() && it->axis == axis; ++it) {
+            t.push_back(it->stamp);
+            lo.push_back(it->lo);
+            hi.push_back(it->hi);
+        }
+        Eigen::Vector3d v_lo, v_hi;
+        if (t.size() < min_measurements || !lsSlope(t, lo, v_lo) || !lsSlope(t, hi, v_hi)) {
+            return;
+        }
+        Eigen::Vector3d v_box;  // along u, w, z
+        for (int k = 0; k < 3; ++k) {
+            v_box(k) = v_lo(k) * v_hi(k) > 0.0
+                           ? std::copysign(std::min(std::abs(v_lo(k)), std::abs(v_hi(k))), v_lo(k))
+                           : 0.0;
+        }
+        v = Eigen::Vector3d(axis.x(), axis.y(), 0.0) * v_box(0) + Eigen::Vector3d(-axis.y(), axis.x(), 0.0) * v_box(1) +
+            Eigen::Vector3d::UnitZ() * v_box(2);
     }
-    mean_stamp /= static_cast<double>(history.size());
-    mean_center /= static_cast<double>(history.size());
 
-    // v = sum (t - mean_stamp)(c - mean_center) / sum (t - mean_stamp)^2
-    //   = time_center_covariance_sum / time_variance_sum
-    double time_variance_sum = 0.0;
-    Eigen::Vector3d time_center_covariance_sum = Eigen::Vector3d::Zero();
-    for (const Measurement& measurement : history) {
-        const double time_offset = measurement.stamp - mean_stamp;
-        time_variance_sum += time_offset * time_offset;
-        time_center_covariance_sum += time_offset * (measurement.center - mean_center);
-    }
-    if (time_variance_sum < 1e-9) {  // all measurements at (nearly) the same time
-        return;
-    }
-    const Eigen::Vector3d v = time_center_covariance_sum / time_variance_sum;
-
-    // slow tracks are static: their velocity is mostly measurement noise of the center
+    // slow tracks are static: their velocity is mostly measurement noise
     if (v.norm() > params.max_static_speed) {
         obstacle.v = v;
         obstacle.motion = 1;
@@ -258,9 +270,16 @@ void updateLidarObs(LidarObstacle& obstacle, const std::vector<Eigen::Vector3d>&
     if (cluster_points.empty()) {
         throw std::invalid_argument("updateLidarObs: no cluster points");
     }
-    updateHistory(obstacle, Measurement{stamp, avgPoint(cluster_points)}, params);
-    updateTime(obstacle, stamp);
     updatePlanes(obstacle, cluster_points, params);
+    // faces of the box along its axes u, w, z (fitAlignedBox order +u, -u, +w, -w, +z, -z; face at s_max has
+    // offset -s_max, face at s_min has offset +s_min)
+    const auto& box = obstacle.planes;
+    Measurement measurement{stamp, avgPoint(cluster_points)};
+    measurement.axis = obstacle.axis;
+    measurement.lo = Eigen::Vector3d(box[1].offset, box[3].offset, box[5].offset);
+    measurement.hi = -Eigen::Vector3d(box[0].offset, box[2].offset, box[4].offset);
+    updateHistory(obstacle, measurement, params);
+    updateTime(obstacle, stamp);
     updateMotion(obstacle, params);
     if (static_cast<std::size_t>(obstacle.num_matches) >= std::max<std::size_t>(1, params.min_matches)) {
         obstacle.confirmed = true;

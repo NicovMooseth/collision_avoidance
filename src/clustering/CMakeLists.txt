@@ -23,7 +23,7 @@ find_package(pcd_constraints REQUIRED)
 find_package(map_obstacles REQUIRED)
 
 # ---- Algorithm library: plain C++, no ROS (exported) ----
-add_library(${PROJECT_NAME}_core src/clustering.cpp src/range_image.cpp src/static_regions.cpp)
+add_library(${PROJECT_NAME}_core src/clustering.cpp src/range_image.cpp src/cluster_split.cpp)
 target_include_directories(${PROJECT_NAME}_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>

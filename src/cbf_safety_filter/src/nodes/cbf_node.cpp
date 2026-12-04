@@ -195,18 +195,10 @@ CbfNode::CbfNode() : Node("cbf_node") {
     tracked_obstacle_sub_ = create_subscription<collision_avoidance_msgs::msg::LidarObstacleArray>(
         params_.topics.input.tracked_obstacles, rclcpp::SensorDataQoS(),
         [this](const collision_avoidance_msgs::msg::LidarObstacleArray& msg) {trackedObstacleCallback(msg); });
-
-    patch_obstacle_sub_ = create_subscription<collision_avoidance_msgs::msg::LidarObstacleArray>(
-        params_.topics.input.patch_obstacles, rclcpp::SensorDataQoS(),
-        [this](const collision_avoidance_msgs::msg::LidarObstacleArray& msg) {patchObstacleCallback(msg); });
 }
 
 void CbfNode::trackedObstacleCallback(const collision_avoidance_msgs::msg::LidarObstacleArray& msg) {
     tracked_obstacles_ = toFilterObstacles(msg);
-}
-
-void CbfNode::patchObstacleCallback(const collision_avoidance_msgs::msg::LidarObstacleArray& msg) {
-    patch_obstacles_ = toFilterObstacles(msg);
 }
 
 void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
@@ -227,12 +219,11 @@ void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
 
     const ekf_estimator::InputVec u_ref = toInputVec(msg);
 
-    // all obstacles: offline map, FLIC tracked obstacles and patch obstacles (latest scan)
+    // all obstacles: offline map and FLIC tracked obstacles (latest scan)
     std::vector<cbf_safety_filter::Obstacle> obstacles;
-    obstacles.reserve(map_obstacles_.size() + tracked_obstacles_.size() + patch_obstacles_.size());
+    obstacles.reserve(map_obstacles_.size() + tracked_obstacles_.size());
     obstacles.insert(obstacles.end(), map_obstacles_.begin(), map_obstacles_.end());
     obstacles.insert(obstacles.end(), tracked_obstacles_.begin(), tracked_obstacles_.end());
-    obstacles.insert(obstacles.end(), patch_obstacles_.begin(), patch_obstacles_.end());
 
     ekf_estimator::InputVec u = u_ref;
     double slack = 0.0;

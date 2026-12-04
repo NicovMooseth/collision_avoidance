@@ -7,7 +7,7 @@ Oszillating behaviour when initializing the drone within an unsafe region to an 
 
 ROS 2 node (`cbf_node`, executable `cbf_app`) implementing a Control Barrier Function (CBF) safety filter for a quadrotor
 (Parrot Anafi). It takes the nominal command of the controller and changes it as little as possible so that the drone
-stays outside all obstacles: the offline map and the tracked and patch obstacles of `flic_clustering_node`
+stays outside all obstacles: the offline map and the tracked obstacles of `flic_clustering_node`
 (package `clustering`).
 
 The filter itself is plain C++ without ROS (`cbf_safety_filter_core`: `src/cbf_filter.cpp`, drone model in
@@ -25,13 +25,12 @@ Every nominal command runs through these steps:
 
 The filter works on convex obstacles (`cbf_safety_filter::Obstacle`: planes + velocity, map frame). An obstacle is the
 intersection of the obstacle sides of its half-planes; the normals point out of the obstacle (free side
-$n^\top p + b \ge 0$). The node collects them from three sources and converts them into this type:
+$n^\top p + b \ge 0$). The node collects them from two sources and converts them into this type:
 
 | source | type in the node | ID |
 |---|---|---|
 | offline map, CSV `map.path` (`nx,ny,nz,offset,obstacle`, set in `map_obstacles/config/map.yaml`), loaded once with `map_obstacles::loadMapObstacles` (drops obstacles that are not closed) | `map_obstacles::MapObstacle` | obstacle column of the CSV |
 | `flic_clustering_node`, topic `tracked_obstacles` | `LidarObstacleArray`: tracked clusters (planes, center, velocity, ...) | track ID |
-| `flic_clustering_node`, topic `patch_obstacles` | `LidarObstacleArray`: patch boxes of the static regions, not tracked | index in the message |
 
 The drone is outside an obstacle as soon as it is on the free side of one of its planes, so the barrier function of an
 obstacle is $h_{obs} = \max_i h_i$ over its planes, and each obstacle gives one CBF row. For now the row of the active
@@ -123,7 +122,6 @@ pending command; the barrier functions are evaluated on this predicted state $\h
 | Parameter | Default topic | Type | Content |
 |---|---|---|---|
 | `topics.input.tracked_obstacles` | `/clustering/flic/tracked_obstacles` | `collision_avoidance_msgs/LidarObstacleArray` | tracked obstacles of FLIC, replaced on every message |
-| `topics.input.patch_obstacles` | `/clustering/flic/patch_obstacles` | `collision_avoidance_msgs/LidarObstacleArray` | patch obstacles of FLIC, replaced on every message |
 | `topics.input.state` | `/filter/state_estimate` | `nav_msgs/Odometry` | EKF state estimate |
 | `topics.input.nominal_command` | `/control_input/mux` | `geometry_msgs/TwistStamped` | nominal command of the controller; every message triggers one filter step |
 

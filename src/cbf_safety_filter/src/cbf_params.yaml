@@ -11,13 +11,6 @@ cbf:
         read_only: true
         validation:
           not_empty<>: null
-      patch_obstacles:
-        type: string
-        default_value: "/clustering/flic/patch_obstacles"
-        description: "Patch obstacles of FLIC: patch boxes of the static regions (desks, shelves, ...), same message type as tracked_obstacles, not tracked"
-        read_only: true
-        validation:
-          not_empty<>: null
       state:
         type: string
         default_value: "/filter/state_estimate"

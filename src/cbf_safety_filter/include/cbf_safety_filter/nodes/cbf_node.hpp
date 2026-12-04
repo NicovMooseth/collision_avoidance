@@ -1,5 +1,5 @@
 // Declaration of cbf_node: the safety filter.
-// Subscribes to the obstacles of flic_clustering_node (tracked and patch obstacles), state estimate and nominal command;
+// Subscribes to the obstacles of flic_clustering_node (tracked obstacles), state estimate and nominal command;
 // loads the obstacles of the offline map; publishes the safe command.
 // Node headers hold only the ROS plumbing; the filter itself is cbf_safety_filter::CbfFilter.
 #pragma once
@@ -34,9 +34,6 @@ class CbfNode : public rclcpp::Node {
         /// @brief Store the obstacles of the latest FLIC scan (tracked clusters).
         void trackedObstacleCallback(const collision_avoidance_msgs::msg::LidarObstacleArray& msg);
 
-        /// @brief Store the patch boxes of the static regions of the latest FLIC scan.
-        void patchObstacleCallback(const collision_avoidance_msgs::msg::LidarObstacleArray& msg);
-
         void stateCallback(const nav_msgs::msg::Odometry& msg);
 
         std::unique_ptr<cbf::ParamListener> param_listener_;
@@ -45,14 +42,12 @@ class CbfNode : public rclcpp::Node {
         rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr input_sub_;
         rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr state_sub_;
         rclcpp::Subscription<collision_avoidance_msgs::msg::LidarObstacleArray>::SharedPtr tracked_obstacle_sub_;
-        rclcpp::Subscription<collision_avoidance_msgs::msg::LidarObstacleArray>::SharedPtr patch_obstacle_sub_;
 
         rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr input_pub_;
 
         // obstacles in the filter's type (converted on arrival), all in the world / map frame
         std::vector<cbf_safety_filter::Obstacle> map_obstacles_;        ///< of the offline map (path_map), loaded once
         std::vector<cbf_safety_filter::Obstacle> tracked_obstacles_;      ///< of the FLIC clustering node, latest scan
-        std::vector<cbf_safety_filter::Obstacle> patch_obstacles_;     ///< static region patch boxes of FLIC, latest scan
         std::optional<ekf_estimator::StateVec> state_;
 
         cbf_safety_filter::BarrierFunctionParams bf_params_;

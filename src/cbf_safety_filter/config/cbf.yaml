@@ -7,7 +7,6 @@ cbf_node:
     topics:
       input:
         tracked_obstacles: "/clustering/flic/tracked_obstacles"
-        patch_obstacles: "/clustering/flic/patch_obstacles"
         state: "/filter/state_estimate"
         nominal_command: "/control_input/mux"
       output:

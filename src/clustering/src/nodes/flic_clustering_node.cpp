@@ -273,34 +273,10 @@ visualization_msgs::msg::MarkerArray toMarkers(const std_msgs::msg::Header& head
     return markers;
 }
 
-// ---- static regions -------------------------------------------------------------------------------------------------
+// ---- split clusters ------------------------------------------------------------------------------------------------
 
-collision_avoidance_msgs::msg::LidarObstacleArray toPatchObstacleArray(
-    const std_msgs::msg::Header& header, const std::vector<clustering::OrientedBox>& boxes, const double scan_time) {
-    collision_avoidance_msgs::msg::LidarObstacleArray msg;
-    msg.header = header;
-    msg.obstacles.reserve(boxes.size());
-    for (std::size_t k = 0; k < boxes.size(); ++k) {
-        const clustering::OrientedBox& box = boxes[k];
-        collision_avoidance_msgs::msg::LidarObstacle obstacle;
-        obstacle.id = static_cast<int>(k);
-        obstacle.motion = collision_avoidance_msgs::msg::LidarObstacle::STATIC;
-        obstacle.last_seen = toTimeMsg(scan_time);
-        obstacle.center.x = box.center.x();
-        obstacle.center.y = box.center.y();
-        obstacle.center.z = box.center.z();
-        for (const clustering::HalfPlane& plane : box.planes()) {
-            shape_msgs::msg::Plane plane_msg;
-            plane_msg.coef = {plane.normal.x(), plane.normal.y(), plane.normal.z(), plane.offset};
-            obstacle.planes.push_back(plane_msg);
-        }
-        msg.obstacles.push_back(std::move(obstacle));
-    }
-    return msg;
-}
-
-visualization_msgs::msg::MarkerArray toPatchMarkers(const std_msgs::msg::Header& header,
-                                                     const std::vector<clustering::OrientedBox>& boxes) {
+visualization_msgs::msg::MarkerArray toSplitMarkers(const std_msgs::msg::Header& header,
+                                                    const std::vector<clustering::OrientedBox>& boxes) {
     visualization_msgs::msg::MarkerArray markers;
     visualization_msgs::msg::Marker clear;
     clear.header = header;
@@ -308,11 +284,11 @@ visualization_msgs::msg::MarkerArray toPatchMarkers(const std_msgs::msg::Header&
     markers.markers.push_back(clear);
     for (std::size_t k = 0; k < boxes.size(); ++k) {
         const clustering::OrientedBox& box = boxes[k];
-        const Eigen::Quaterniond q(box.axes);  // columns: box x, y, z (front normal)
+        const Eigen::Quaterniond q(box.axes);  // columns: box x, y, z (upright: z = map z)
 
         visualization_msgs::msg::Marker cube;
         cube.header = header;
-        cube.ns = "patch_boxes";
+        cube.ns = "split_boxes";
         cube.id = static_cast<int>(k);
         cube.type = visualization_msgs::msg::Marker::CUBE;
         cube.action = visualization_msgs::msg::Marker::ADD;
@@ -328,26 +304,6 @@ visualization_msgs::msg::MarkerArray toPatchMarkers(const std_msgs::msg::Header&
         cube.scale.z = 2.0 * box.half_extent.z();
         cube.color.r = 0.1f; cube.color.g = 0.7f; cube.color.b = 0.6f; cube.color.a = 0.35f;
         markers.markers.push_back(cube);
-
-        // front normal: from the center of the front face, 0.2 m long
-        visualization_msgs::msg::Marker arrow;
-        arrow.header = header;
-        arrow.ns = "patch_normals";
-        arrow.id = static_cast<int>(k);
-        arrow.type = visualization_msgs::msg::Marker::ARROW;
-        arrow.action = visualization_msgs::msg::Marker::ADD;
-        arrow.pose.orientation.w = 1.0;
-        const Eigen::Vector3d front = box.center + box.half_extent.z() * box.axes.col(2);
-        const Eigen::Vector3d tip = front + 0.2 * box.axes.col(2);
-        geometry_msgs::msg::Point a, b;
-        a.x = front.x(); a.y = front.y(); a.z = front.z();
-        b.x = tip.x(); b.y = tip.y(); b.z = tip.z();
-        arrow.points = {a, b};
-        arrow.scale.x = 0.01;  // shaft diameter [m]
-        arrow.scale.y = 0.025; // head diameter [m]
-        arrow.scale.z = 0.04;  // head length [m]
-        arrow.color.r = 0.1f; arrow.color.g = 0.5f; arrow.color.b = 0.9f; arrow.color.a = 0.9f;
-        markers.markers.push_back(arrow);
     }
     return markers;
 }
@@ -633,22 +589,30 @@ FlicClusteringNode::FlicClusteringNode()
     clustering_params_.max_static_speed = params_.history.max_static_speed;
     clustering_params_.max_association_distance = params_.history.max_association_distance;
     clustering_params_.min_matches = static_cast<std::size_t>(params_.history.min_matches);
+    clustering_params_.reorient_ratio = params_.history.reorient_ratio;
+    // validation (one_of) guarantees "faces" or "centroid"
+    clustering_params_.velocity_method = params_.history.velocity_method == "centroid"
+                                             ? clustering::VelocityMethod::Centroid
+                                             : clustering::VelocityMethod::Faces;
 
     // validation (one_of) guarantees "euclidean" or "angle"
     flic_params_.criterion = params_.flic.criterion == "angle" ? clustering::FlicCriterion::Angle
                                                                 : clustering::FlicCriterion::Euclidean;
     flic_params_.distance_threshold = params_.flic.distance_threshold;
 
-    // static regions: validation (one_of) guarantees "ray" or "surface"
-    static_params_.max_fill_factor = params_.static_regions.max_fill_factor;
-    static_params_.min_extent = params_.static_regions.min_extent;
-    static_params_.fill_voxel = params_.static_regions.fill_voxel;
-    static_params_.patch_rows = static_cast<int>(params_.static_regions.patch_rows);
-    static_params_.patch_cols = static_cast<int>(params_.static_regions.patch_cols);
-    static_params_.depth = params_.static_regions.depth;
-    static_params_.normal = params_.static_regions.normal == "surface" ? clustering::PatchNormal::Surface
-                                                                       : clustering::PatchNormal::Ray;
-    static_params_.planarity = params_.static_regions.planarity;
+    // split of large, sparsely filled clusters
+    split_params_.max_fill_factor = params_.split.max_fill_factor;
+    split_params_.min_extent = params_.split.min_extent;
+    split_params_.fill_voxel = params_.split.fill_voxel;
+    split_params_.ratio = params_.split.ratio;
+    split_params_.slice = params_.split.slice;
+    split_params_.max_boxes = static_cast<int>(params_.split.max_boxes);
+    split_params_.min_box_points = static_cast<std::size_t>(params_.split.min_box_points);
+    split_params_.min_thickness = params_.split.min_thickness;
+    split_params_.reuse = params_.split.reuse;
+    split_params_.reuse_ratio = params_.split.reuse_ratio;
+    split_params_.reuse_margin = params_.split.reuse_margin;
+    split_params_.reuse_max_growth = params_.split.reuse_max_growth;
     flic_params_.angle_threshold = params_.flic.angle_threshold_deg * M_PI / 180.0;
     flic_params_.search_cols = static_cast<int>(params_.flic.search_cols);
     flic_params_.search_rows = static_cast<int>(params_.flic.search_rows);
@@ -694,9 +658,7 @@ FlicClusteringNode::FlicClusteringNode()
     marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(params_.topics.output.markers, rclcpp::QoS(10));
     stats_pub_ = create_publisher<collision_avoidance_msgs::msg::TrackingStats>(params_.topics.output.stats,
                                                                                rclcpp::QoS(10));
-    patch_obstacle_pub_ = create_publisher<collision_avoidance_msgs::msg::LidarObstacleArray>(
-        params_.topics.output.patch_obstacles, rclcpp::QoS(10));
-    patch_marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(params_.topics.output.patch_markers,
+    split_marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(params_.topics.output.split_markers,
                                                                               rclcpp::QoS(10));
     if (params_.debug.publish_timing) {
         timing_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticStatus>(params_.topics.output.timing,
@@ -760,34 +722,35 @@ void FlicClusteringNode::cloudCallback(const sensor_msgs::msg::PointCloud2& clou
     const std::vector<std::vector<Eigen::Vector3d>> all_clusters = clustering::splitClusters(points, labels);
     timer.lap("flic");
 
-    // static regions: large clusters with a low fill factor (desks, chairs, shelves touching each other) are not
-    // tracked; their range image pixels become small patch boxes instead of one big box
-    std::vector<std::vector<Eigen::Vector3d>> clusters;          // dynamic: tracked
-    std::vector<std::vector<Eigen::Vector3d>> static_clusters;   // static regions: patch boxes
-    std::vector<clustering::OrientedBox> static_boxes;
-    if (params_.static_regions.enabled) {
-        std::vector<std::vector<std::size_t>> indices(all_clusters.size());
-        for (std::size_t i = 0; i < labels.size(); ++i) {
-            if (labels[i] > 0) {
-                indices[static_cast<std::size_t>(labels[i] - 1)].push_back(i);
-            }
+    // split: large clusters with a low fill factor (desks, chairs, shelves touching each other) are split into parts
+    // (boxes of the previous scan if they still fit, else splitBoxes); the points of each part are tracked as a cluster
+    std::vector<std::vector<Eigen::Vector3d>> clusters;  // tracked
+    std::vector<clustering::OrientedBox> split_boxes;    // of this scan, for reuse and RViz
+    int n_split = 0;   // clusters split
+    int n_reused = 0;  // of them, with the previous scan's boxes
+    std::vector<bool> claimed(previous_split_boxes_.size(), false);  // old boxes taken by a cluster of this scan
+    for (const auto& cluster : all_clusters) {
+        if (!params_.split.enabled ||
+            !clustering::needsSplit(cluster, clustering::fitAlignedBox(cluster, clustering_params_), split_params_)) {
+            clusters.push_back(cluster);
+            continue;
         }
-        const Eigen::Vector3d sensor_origin = T_WS.translation();
-        for (std::size_t k = 0; k < all_clusters.size(); ++k) {
-            const std::vector<clustering::HalfPlane> box = clustering::fitAlignedBox(all_clusters[k], clustering_params_);
-            if (clustering::isStaticRegion(all_clusters[k], box, static_params_)) {
-                const auto patches = clustering::patchBoxes(image_, points, indices[k], sensor_origin, static_params_);
-                static_boxes.insert(static_boxes.end(), patches.begin(), patches.end());
-                static_clusters.push_back(all_clusters[k]);
-            } else {
-                clusters.push_back(all_clusters[k]);
-            }
+        ++n_split;
+        std::vector<clustering::OrientedBox> boxes;
+        if (split_params_.reuse) {
+            boxes = clustering::reuseBoxes(previous_split_boxes_, claimed, cluster, split_params_);
+            n_reused += boxes.empty() ? 0 : 1;
         }
-    } else {
-        clusters = all_clusters;
+        if (boxes.empty()) {
+            boxes = clustering::splitBoxes(cluster, split_params_);
+        }
+        split_boxes.insert(split_boxes.end(), boxes.begin(), boxes.end());
+        for (auto& part : clustering::partitionByBoxes(cluster, boxes)) {
+            clusters.push_back(std::move(part));
+        }
     }
-
-    timer.lap("static_regions");
+    previous_split_boxes_ = split_boxes;
+    timer.lap("split");
 
     // tracking
     const double scan_time = rclcpp::Time(cloud.header.stamp).seconds();
@@ -802,14 +765,8 @@ void FlicClusteringNode::cloudCallback(const sensor_msgs::msg::PointCloud2& clou
     header.stamp = cloud.header.stamp;
     header.frame_id = world_frame_;
     points_pub_->publish(clustering_nodes::toCloud(header, unknown_points));  // input of FLIC: not removed by the map
-    // cluster cloud: tracked clusters by track ID, static regions with ID -2
-    std::vector<std::vector<Eigen::Vector3d>> cloud_clusters = clusters;
-    std::vector<int> cloud_ids = cluster_track_ids;
-    cloud_clusters.insert(cloud_clusters.end(), static_clusters.begin(), static_clusters.end());
-    cloud_ids.insert(cloud_ids.end(), static_clusters.size(), -2);
-    cluster_pub_->publish(clustering_nodes::toClusterCloud(header, cloud_clusters, cloud_ids));
-    patch_obstacle_pub_->publish(clustering_nodes::toPatchObstacleArray(header, static_boxes, scan_time));
-    patch_marker_pub_->publish(clustering_nodes::toPatchMarkers(header, static_boxes));
+    cluster_pub_->publish(clustering_nodes::toClusterCloud(header, clusters, cluster_track_ids));
+    split_marker_pub_->publish(clustering_nodes::toSplitMarkers(header, split_boxes));
     tracked_obstacle_pub_->publish(clustering_nodes::toTrackedObstacleArray(header, tracker_.tracks));
     marker_pub_->publish(clustering_nodes::toMarkers(header, tracker_.tracks, scan_time));
     stats.num_points_clustered = static_cast<int>(unknown_points.size());
@@ -822,8 +779,10 @@ void FlicClusteringNode::cloudCallback(const sensor_msgs::msg::PointCloud2& clou
         timer.value("n_points", static_cast<double>(points.size()));
         timer.value("n_valid_points", static_cast<double>(unknown_points.size()));
         timer.value("n_clusters", static_cast<double>(all_clusters.size()));
-        timer.value("n_static_regions", static_cast<double>(static_clusters.size()));
-        timer.value("n_static_boxes", static_cast<double>(static_boxes.size()));
+        timer.value("n_split", static_cast<double>(n_split));
+        timer.value("n_split_reused", static_cast<double>(n_reused));
+        timer.value("n_split_boxes", static_cast<double>(split_boxes.size()));
+        timer.value("n_tracked_clusters", static_cast<double>(clusters.size()));
         timer.value("n_tracks", static_cast<double>(tracker_.tracks.lidar_obstacles.size()));
         timing_pub_->publish(timer.toMsg(get_name(), scan_time));
     }

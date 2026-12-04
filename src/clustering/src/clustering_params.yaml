@@ -74,17 +74,10 @@ clustering:
         read_only: true
         validation:
           not_empty<>: null
-      patch_obstacles:
+      split_markers:
         type: string
-        default_value: "/clustering/flic/patch_obstacles"
-        description: "Patch obstacles, the patch boxes of the static regions (collision_avoidance_msgs/LidarObstacleArray, motion STATIC, not tracked)."
-        read_only: true
-        validation:
-          not_empty<>: null
-      patch_markers:
-        type: string
-        default_value: "/clustering/flic/patch_markers"
-        description: "Patch boxes and their front normals for RViz (visualization_msgs/MarkerArray, namespaces patch_boxes / patch_normals)."
+        default_value: "/clustering/flic/split_markers"
+        description: "Boxes of the split clusters for RViz, debug only: their parts are tracked (visualization_msgs/MarkerArray, namespace split_boxes)."
         read_only: true
         validation:
           not_empty<>: null
@@ -225,25 +218,24 @@ clustering:
       validation:
         gt<>: [0]
 
-  # FLIC only: large clusters with a low fill factor become patch boxes (range image patches, front face = half-plane
-  # towards the LiDAR or the surface) instead of one tracked box: no dynamic tracking / velocity for them
-  static_regions:
+  # FLIC only: large clusters with a low fill factor are split into parts (upright boxes, z = map z), each tracked
+  split:
     enabled:
       type: bool
       default_value: true
-      description: "Turn large, sparsely filled clusters into static patch boxes instead of tracking them"
+      description: "Split large, sparsely filled clusters (desks, shelves touching each other) into parts that are tracked separately, instead of one big, mostly empty box"
       read_only: true
     max_fill_factor:
       type: double
       default_value: 0.1
-      description: "A cluster whose fill factor (occupied voxels x voxel volume / box volume) is lower ... [-]"
+      description: "A cluster whose fill factor (occupied voxels x voxel volume / box volume) is below this ... [-]"
       read_only: true
       validation:
         bounds<>: [0.0, 1.0]
     min_extent:
       type: double
       default_value: 1.5
-      description: "... and whose longest box side is at least this long is a static region [m]"
+      description: "... and whose longest box side is at least this long is split [m]"
       read_only: true
       validation:
         gt_eq<>: [0.0]
@@ -254,41 +246,67 @@ clustering:
       read_only: true
       validation:
         gt<>: [0.0]
-    patch_rows:
-      type: int
-      default_value: 4
-      description: "Rows (rings) per patch of the range image [-]"
-      read_only: true
-      validation:
-        gt_eq<>: [1]
-    patch_cols:
-      type: int
-      default_value: 4
-      description: "Columns (azimuth bins) per patch of the range image [-]"
-      read_only: true
-      validation:
-        gt_eq<>: [1]
-    depth:
+    ratio:
       type: double
-      default_value: 0.3
-      description: "A patch box reaches this far behind its farthest point [m]"
-      read_only: true
-      validation:
-        gt_eq<>: [0.0]
-    normal:
-      type: string
-      default_value: "ray"
-      description: "Front face of a patch box: 'ray' (normal towards the LiDAR) or 'surface' (PCA surface normal of the patch points, falls back to 'ray' if not planar)"
-      read_only: true
-      validation:
-        one_of<>: [["ray", "surface"]]
-    planarity:
-      type: double
-      default_value: 0.05
-      description: "'surface': a patch is planar if its smallest PCA eigenvalue / sum of eigenvalues is lower [-]"
+      default_value: 0.6
+      description: "A box is cut in two only if the volume of the two parts is below this x its volume [-]"
       read_only: true
       validation:
         bounds<>: [0.0, 1.0]
+    slice:
+      type: double
+      default_value: 0.1
+      description: "Width of the slices the cut positions are chosen from [m]"
+      read_only: true
+      validation:
+        gt<>: [0.0]
+    max_boxes:
+      type: int
+      default_value: 10
+      description: "At most this many parts per cluster [-]"
+      read_only: true
+      validation:
+        gt_eq<>: [1]
+    min_box_points:
+      type: int
+      default_value: 20
+      description: "Both parts of a cut need at least this many points [-]"
+      read_only: true
+      validation:
+        gt_eq<>: [1]
+    min_thickness:
+      type: double
+      default_value: 0.3
+      description: "Minimum side length of a split box (thinner boxes are widened to this around their middle) [m]"
+      read_only: true
+      validation:
+        gt_eq<>: [0.0]
+    reuse:
+      type: bool
+      default_value: true
+      description: "Keep the boxes of the previous scan for a split cluster if they still fit its points (same frames, refit to the new points); split again only if they do not"
+      read_only: true
+    reuse_ratio:
+      type: double
+      default_value: 0.95
+      description: "reuse: the old boxes are kept if at least this fraction of the cluster's points is within reuse_margin of them [-]"
+      read_only: true
+      validation:
+        bounds<>: [0.0, 1.0]
+    reuse_margin:
+      type: double
+      default_value: 0.2
+      description: "reuse: points this close to an old box count as matched [m]"
+      read_only: true
+      validation:
+        gt_eq<>: [0.0]
+    reuse_max_growth:
+      type: double
+      default_value: 0.2
+      description: "reuse: the kept boxes may grow by at most this x their volume in one scan, else the cluster is split again [-]"
+      read_only: true
+      validation:
+        gt_eq<>: [0.0]
 
   history:
     num_measurements:
@@ -333,6 +351,20 @@ clustering:
       read_only: true
       validation:
         gt_eq<>: [1]
+    velocity_method:
+      type: string
+      default_value: "faces"
+      description: "Velocity estimate of a track: 'faces' = least-squares lines through the min and max box face per box axis, which must agree (the smaller one is used, 0 if they move apart / together: points appearing on one side do not give a velocity); 'centroid' = least-squares line through the cluster centers"
+      read_only: true
+      validation:
+        one_of<>: [["faces", "centroid"]]
+    reorient_ratio:
+      type: double
+      default_value: 0.2
+      description: "A track keeps the horizontal orientation of its box over the scans (only the extents are refit); it takes the PCA orientation of the new cluster only if the footprint with the kept orientation is larger by more than this fraction [-]"
+      read_only: true
+      validation:
+        gt_eq<>: [0.0]
     tentative_missed_scans:
       type: int
       default_value: 1

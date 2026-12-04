@@ -27,7 +27,7 @@
 #include "clustering/clustering_parameters.hpp"
 #include "clustering/map_parameters.hpp"
 #include "clustering/range_image.hpp"
-#include "clustering/static_regions.hpp"
+#include "clustering/cluster_split.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -80,15 +80,10 @@ collision_avoidance_msgs::msg::LidarObstacleArray toTrackedObstacleArray(const s
 visualization_msgs::msg::MarkerArray toMarkers(const std_msgs::msg::Header& header,
                                                const clustering::LidarObstacles& tracks, double scan_time);
 
-/// @brief Patch boxes of the static regions as obstacles (motion STATIC, not tracked: IDs are only the index in this
-///        scan, last_seen = scan time, no velocity).
-collision_avoidance_msgs::msg::LidarObstacleArray toPatchObstacleArray(
-    const std_msgs::msg::Header& header, const std::vector<clustering::OrientedBox>& boxes, double scan_time);
-
-/// @brief Patch boxes for RViz: namespace "patch_boxes" (oriented, semi-transparent) and "patch_normals" (arrow from
-///        the front face along its normal). Starts with DELETEALL.
-visualization_msgs::msg::MarkerArray toPatchMarkers(const std_msgs::msg::Header& header,
-                                                     const std::vector<clustering::OrientedBox>& boxes);
+/// @brief Boxes of the split clusters for RViz: namespace "split_boxes" (oriented, semi-transparent). Debug only: the
+///        parts are tracked and published as tracked obstacles. Starts with DELETEALL.
+visualization_msgs::msg::MarkerArray toSplitMarkers(const std_msgs::msg::Header& header,
+                                                    const std::vector<clustering::OrientedBox>& boxes);
 
 /// @brief The offline map for RViz: namespace "map_faces" (all faces as one TRIANGLE_LIST, grey, semi-transparent)
 ///        and "map_edges" (all edges as one LINE_LIST). Geometry from map_obstacles::polytopeMesh. Frame and stamp
@@ -202,8 +197,9 @@ class FlicClusteringNode : public rclcpp::Node {
 
         clustering::ClusteringParams clustering_params_;  ///< tracking parameters of the library, from params_
         clustering::FlicParams flic_params_;              ///< from params_.flic
-        clustering::StaticRegionParams static_params_;    ///< from params_.static_regions
+        clustering::SplitParams split_params_;            ///< from params_.split
         clustering::RangeImage image_;                    ///< range image, reused for every scan
+        std::vector<clustering::OrientedBox> previous_split_boxes_;  ///< boxes of the split clusters of the last scan
 
         Eigen::Isometry3d T_BS_;                    ///< sensor -> body, from extrinsics.fast_lio_to_body
         clustering_nodes::PoseBuffer pose_buffer_;  ///< recent drone poses, to look up the pose at scan time
@@ -219,7 +215,6 @@ class FlicClusteringNode : public rclcpp::Node {
         rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;
         std::unique_ptr<clustering_nodes::MapMarkerPublisher> map_marker_pub_;  ///< offline map for RViz (if loaded)
         rclcpp::Publisher<collision_avoidance_msgs::msg::TrackingStats>::SharedPtr stats_pub_;
-        rclcpp::Publisher<collision_avoidance_msgs::msg::LidarObstacleArray>::SharedPtr patch_obstacle_pub_;
-        rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr patch_marker_pub_;
+        rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr split_marker_pub_;
         rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticStatus>::SharedPtr timing_pub_;  ///< only if debug.publish_timing
 };

@@ -25,6 +25,15 @@ using map_obstacles::MapObstacles;
 struct Measurement {
     double stamp;            ///< scan stamp [s]; time steps vary when scans are skipped or the obstacle was hidden
     Eigen::Vector3d center;  ///< center of the cluster, world frame [m]
+    Eigen::Vector2d axis = Eigen::Vector2d::Zero();  ///< horizontal box axis u of the track at this measurement
+    Eigen::Vector3d lo = Eigen::Vector3d::Zero();    ///< box faces along u, w, z: min ... [m]
+    Eigen::Vector3d hi = Eigen::Vector3d::Zero();    ///< ... and max (world frame coordinates along the box axes) [m]
+};
+
+/// How the velocity of a track is estimated (updateMotion).
+enum class VelocityMethod {
+    Centroid,  ///< least-squares line through the cluster centers
+    Faces,     ///< least-squares lines through the two box faces per axis; they must agree (see updateMotion)
 };
 
 /// One tracked obstacle (track): its own measurement history and current estimate.
@@ -40,6 +49,8 @@ struct LidarObstacle {
     std::vector<HalfPlane> planes;   ///< shape of the latest measurement, world frame
     std::deque<Measurement> history; ///< last measurements, oldest first (at most history.num_measurements)
     Eigen::Vector3d v = Eigen::Vector3d::Zero();  ///< velocity estimate, world frame [m/s]
+    Eigen::Vector2d axis = Eigen::Vector2d::Zero();  ///< horizontal box axis u kept over the scans (updatePlanes);
+                                                     ///< zero until the first box
 };
 
 /// All tracked LiDAR obstacles.
@@ -56,6 +67,9 @@ struct ClusteringParams {
     double max_association_distance = 0.5;  ///< a cluster further than this from every predicted track center
                                             ///< starts a new track [m]
     std::size_t min_matches = 1;       ///< a track is confirmed once it was matched in this many scans [-]
+    double reorient_ratio = 0.2;       ///< updatePlanes: a track takes a new box orientation only if the footprint
+                                       ///< with its kept axis is larger by more than this fraction [-]
+    VelocityMethod velocity_method = VelocityMethod::Faces;  ///< updateMotion
 };
 
 /// @brief Is p inside the convex region of these half-planes (intersection of their obstacle sides)?
@@ -71,17 +85,22 @@ bool insideObstacle(const LidarObstacle& obstacle, const Eigen::Vector3d& p, dou
 bool insideAnyObstacle(const MapObstacles& obstacles, const Eigen::Vector3d& p, double eps);
 bool insideAnyObstacle(const LidarObstacles& obstacles, const Eigen::Vector3d& p, double eps);
 
-/// @brief Convex hull of 2D points (Andrew's monotone chain), counter-clockwise, first point not repeated.
-///        Collinear points on the edges and duplicates are dropped. Fewer than 3 distinct points: returns them
-///        (sorted by x, then y); all points on one line: its two end points.
-std::vector<Eigen::Vector2d> convexHull2d(std::vector<Eigen::Vector2d> points);
+/// @brief Direction of the largest horizontal spread of the points: PCA of their x, y coordinates (unit vector in the
+///        x-y plane). A single point or points only stacked vertically give the map x axis.
+/// @param points at least one point
+Eigen::Vector2d horizontalMainAxis(const std::vector<Eigen::Vector3d>& points);
 
-/// @brief Smallest-area box around the points with vertical sides and horizontal top / bottom.
-///        The horizontal orientation is the one of the smallest rectangle around the 2D convex hull (one side
-///        along a hull edge); the height is the z range of the points. Sides shorter than min_size [m] (flat
-///        clusters, a single point) are widened to min_size around their middle.
+/// @brief Like fitAlignedBox, but with a given horizontal axis u (unit vector in the x-y plane) instead of the PCA.
+std::vector<HalfPlane> fitAlignedBox(const std::vector<Eigen::Vector3d>& points, const Eigen::Vector2d& u,
+                                     const ClusteringParams& params);
+
+/// @brief Box around the points with vertical sides and horizontal top / bottom (z axis = map z).
+///        The horizontal orientation comes from a PCA of the x, y coordinates (u = direction of the largest spread,
+///        w perpendicular); the extents are the min / max of the points along u, w and z. Not the smallest-area
+///        box, but linear in the number of points. Sides shorter than min_size [m] (flat clusters, a single point)
+///        are widened to min_size around their middle.
 /// @param points at least one point, world frame
-/// @return 6 half-planes, normals out of the box: +u, -u, +w, -w (sides, u along the chosen hull edge), +z, -z
+/// @return 6 half-planes, normals out of the box: +u, -u, +w, -w (sides, u = largest spread), +z, -z
 /// @throws std::invalid_argument if points is empty
 std::vector<HalfPlane> fitAlignedBox(const std::vector<Eigen::Vector3d>& points, const ClusteringParams& params);
 
@@ -90,7 +109,8 @@ std::vector<HalfPlane> fitAlignedBox(const std::vector<Eigen::Vector3d>& points,
 Eigen::Vector3d avgPoint(const std::vector<Eigen::Vector3d>& points);
 
 /// @brief Update the track with the cluster matched to it in the current scan (or a new track with its first
-///        cluster): history (updateHistory), last_seen (updateTime), shape (updatePlanes), then velocity and
+///        cluster): shape (updatePlanes), history (updateHistory: center and box faces), last_seen (updateTime), then
+///        velocity and
 ///        motion type from the updated history (updateMotion). Confirms the track once num_matches reaches
 ///        params.min_matches (stays confirmed afterwards).
 /// @param obstacle the track
@@ -106,13 +126,24 @@ void updateHistory(LidarObstacle& obstacle, const Measurement& measurement, cons
 ///        A new track (num_matches == 0) gets first_seen = stamp.
 void updateTime(LidarObstacle& obstacle, double stamp);
 
-/// @brief planes = box around the cluster (fitAlignedBox): the shape of the latest measurement.
+/// @brief planes = box around the cluster (fitAlignedBox): the shape of the latest measurement. The horizontal
+///        orientation is kept from scan to scan (obstacle.axis), only the extents are refit, so the box does not
+///        rotate with the PCA of every scan. The track takes the PCA axis of this cluster instead (first box, or a
+///        kept axis that fits badly) if the footprint with the kept axis is larger than (1 + params.reorient_ratio)
+///        x the footprint with the PCA axis.
 void updatePlanes(LidarObstacle& obstacle, const std::vector<Eigen::Vector3d>& cluster_points,
                   const ClusteringParams& params);
 
-/// @brief v = least-squares line through the centers of the history over time; motion = 1 (linear) if
-///        |v| > params.max_static_speed, else 0 (static). With fewer than params.min_measurements (at least 2)
-///        measurements, or all at the same time: v = 0, motion = 0.
+/// @brief Velocity of the track from its history; motion = 1 (linear) if |v| > params.max_static_speed, else 0
+///        (static, v = 0).
+///          Centroid: v = slope of the least-squares line through the cluster centers over time.
+///          Faces:    only the latest measurements with the track's current box axis are used. Per box axis (u, w, z)
+///                    the slopes of the min face and the max face are fitted; a rigid object that moves shifts both
+///                    the same way, while points appearing / disappearing on one side (occlusion, viewpoint, clusters
+///                    splitting or merging) shift only one. The axis velocity is the smaller slope if both have the
+///                    same sign, else 0.
+///        With fewer than params.min_measurements (at least 2) usable measurements, or all at the same time: v = 0,
+///        motion = 0.
 void updateMotion(LidarObstacle& obstacle, const ClusteringParams& params);
 
 /// @brief Which points lie inside a known obstacle, or up to margin outside it, without removing them: keeps the point

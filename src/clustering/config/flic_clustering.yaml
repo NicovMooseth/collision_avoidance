@@ -16,8 +16,7 @@ flic_clustering_node:
         stats: "/clustering/flic/stats"
         map_markers: "/clustering/flic/map_markers"
         timing: "/clustering/flic/timing"
-        patch_obstacles: "/clustering/flic/patch_obstacles"
-        patch_markers: "/clustering/flic/patch_markers"
+        split_markers: "/clustering/flic/split_markers"
 
     state:
       buffer_duration: 1.0    # clouds arrive ~0.12 s after their stamp
@@ -53,20 +52,26 @@ flic_clustering_node:
       max_static_speed: 0.75   # [m/s], slower tracks are static
       lidar_frequency: 10
       min_matches: 3          # scans a track must be matched in before it is published
+      velocity_method: "faces"  # "faces" (both box faces must move) or "centroid"
+      reorient_ratio: 0.2     # keep the box orientation unless the PCA footprint is this much smaller
       tentative_missed_scans: 1   # missed scans an unconfirmed track survives (lost scans)
       track_timeout: 0.5      # [s], 5 scans at 10 Hz
 
-    # large, sparsely filled clusters (desks, chairs, ...) -> static patch boxes instead of one tracked box
-    static_regions:
+    # large, sparsely filled clusters (desks, shelves, ...) -> split into parts, each tracked like any other cluster
+    split:
       enabled: true
       max_fill_factor: 0.1   # fill factor below this ...
-      min_extent: 1.5        # ... and longest box side above this [m] -> static region
+      min_extent: 1.5        # ... and longest box side above this [m] -> split
       fill_voxel: 0.1        # [m] voxel for the fill factor
-      patch_rows: 8          # pixels per patch (rings)
-      patch_cols: 8          # pixels per patch (azimuth bins), 4 x 0.8 deg
-      depth: 0.3             # [m] box reaches this far behind the points
-      normal: "ray"          # "ray" (towards the LiDAR) or "surface" (PCA normal of the patch)
-      planarity: 0.05        # surface: planar if smallest eigenvalue / sum < this
+      ratio: 0.8             # cut only if the two parts have less than this x the volume
+      slice: 0.1             # [m] slice width of the cut positions
+      max_boxes: 10          # parts per cluster
+      min_box_points: 20     # points per part of a cut
+      min_thickness: 0.3     # [m] minimum box side
+      reuse: true            # keep the previous scan's boxes if they still fit
+      reuse_ratio: 0.95      # reuse: fraction of points within reuse_margin of an old box
+      reuse_margin: 0.2      # [m] reuse: matching distance
+      reuse_max_growth: 0.2  # reuse: max volume growth per scan, else split again
 
     # FLIC: range image of one scan (row = ring, column = azimuth bin), Hesai JT128 as in the bags
     flic:
