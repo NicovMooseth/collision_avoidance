@@ -1,19 +1,3 @@
-// Control barrier function (CBF) safety filter — plain C++, no ROS.
-//
-// Takes the nominal (reference) control command, the current drone state and the obstacles, and returns the
-// command closest to the reference that keeps the drone outside of all obstacles.
-//
-// Obstacle = convex polytope, the intersection of the obstacle sides of its half-planes. The drone is outside it
-// as soon as it is on the free side of ONE of its planes, so an obstacle is one constraint (not one per plane).
-// Sources (converted in cbf_node): the offline map and the tracked obstacles of flic_clustering_node.
-//
-// Pipeline (implemented in src/cbf_filter.cpp):
-//   1. predict the state at the moment the new command takes effect (input delay)
-//   2. one linear CBF row  A_i * a >= b_i  per obstacle, in the acceleration a
-//   3. QP: acceleration closest to the reference acceleration that satisfies all rows (one slack per row)
-//   4. convert the safe acceleration back to a command (pitch, roll, vertical velocity)
-//
-// Only safety_filter() is public; all steps above are file-local helpers in the .cpp.
 #pragma once
 
 #include <Eigen/Core>
@@ -21,8 +5,8 @@
 #include <deque>
 #include <vector>
 
-#include "cbf_safety_filter/ekf/drone_model.hpp"  // DroneModel, ModelParams, StateVec, InputVec
-#include "pcd_constraints/constraints.hpp"
+#include "cbf_safety_filter/ekf/drone_model.hpp"
+#include "map_obstacles/half_plane.hpp"
 
 using ekf_estimator::StateVec;
 using ekf_estimator::InputVec;
@@ -31,15 +15,16 @@ using ekf_estimator::ModelParams;
 
 namespace cbf_safety_filter {
 
-    using pcd_constraints::HalfPlane;
+    using HalfPlane = map_obstacles::HalfPlane;
 
-    /// @brief How the barrier functions h_i of the planes of one obstacle are combined into h_obs.
+    /// @brief used to select the method to compute CBF boundary
     enum class BarrierMethod {
-        MaxH,  ///< h_obs = max_i h_i: the row of the plane with the largest h (switches at the edges)
-        LSE,   ///< h_obs = 1/k log(sum_i exp(k h_i)) - log(m)/k: smooth max, <= max_i h_i (conservative)
+        MaxH,
+        LSE,
     };
 
-    /// @brief Tuning of the barrier function h(x) and the limits of the safe command.
+    /// @brief Tuning of the barrier function h(x) and the limits of the safe command. No defaults here: the node
+    ///        fills every field from the ROS parameters (src/cbf_params.yaml, which holds the defaults).
     struct BarrierFunctionParams {
         double r_safety;    ///< [m]     extra distance kept to every half-plane
         double t_reaction;  ///< [s]     reaction time: distance travelled before braking starts is t_reaction * v
@@ -48,8 +33,8 @@ namespace cbf_safety_filter {
         double max_v_z;     ///< [m/s]   limit for the vertical velocity command
         double dt;          ///< [s]     command period: each sent input is applied for dt in the state prediction
         double rho;         ///< [-]     QP weight of the slacks s_i (larger = constraints are relaxed less)
-        BarrierMethod method = BarrierMethod::MaxH;  ///< how the planes of an obstacle are combined into h_obs
-        double k_lse = 10.0;  ///< [1/m]   sharpness of the LSE smooth max; at most log(m)/k below max_i h_i
+        BarrierMethod method;  ///< how the planes of an obstacle are combined into h_obs
+        double k_lse;  ///< [1/m]   sharpness of the LSE smooth max; at most log(m)/k below max_i h_i
     };
 
     /// @brief Used to track when obstacles arrive / disappear
@@ -90,7 +75,7 @@ namespace cbf_safety_filter {
                                               ///< t_reaction v_bar + v_bar^2 / (2 a_max), 0 at rest or moving away
     };
 
-    /// @brief What the filter computed in one call, filled only if safety_filter() gets a FilterDebug.
+    /// @brief What the filter computed in one call, filled only if safety_filter() with FilterDebug
     struct FilterDebug {
         Eigen::Vector3d p_hat = Eigen::Vector3d::Zero();  ///< predicted position at which the rows were evaluated
         std::vector<ObstacleBarrier> barriers;            ///< one per CBF row, same order as the rows

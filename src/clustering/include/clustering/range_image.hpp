@@ -14,12 +14,13 @@
 
 namespace clustering {
 
-/// Layout of the range image. Defaults: Hesai JT128 as recorded in the bags (128 rings x 450 columns of 0.8 deg).
+/// Layout of the range image. No defaults here: the node fills every field from the ROS parameters
+/// (flic.image_rows / image_cols, range.min / max in src/clustering_params.yaml, which holds the defaults).
 struct RangeImageParams {
-    int rows = 128;                       ///< number of rings (row = ring) [-]
-    int cols = 450;                       ///< number of azimuth bins over 360 deg (column width 360 / cols deg) [-]
-    double min_range = 0.3;               ///< points closer to the sensor are not entered (no-echo points at 0) [m]
-    double max_range = 30.0;              ///< points farther away are not entered [m]
+    int rows;                       ///< number of rings (row = ring) [-]
+    int cols;                       ///< number of azimuth bins over 360 deg (column width 360 / cols deg) [-]
+    double min_range;               ///< points closer to the sensor are not entered (no-echo points at 0) [m]
+    double max_range;              ///< points farther away are not entered [m]
 };
 
 /// When two neighbouring pixels belong to the same cluster.
@@ -33,15 +34,16 @@ enum class FlicCriterion {
     Angle,
 };
 
-/// Parameters of the FLIC clustering.
+/// Parameters of the FLIC clustering. No defaults here: the node fills every field from the ROS parameters
+/// (flic.* in src/clustering_params.yaml, which holds the defaults).
 struct FlicParams {
-    FlicCriterion criterion = FlicCriterion::Euclidean;  ///< which test connects two neighbouring pixels
-    double distance_threshold = 0.3;      ///< Euclidean: connected if the points are closer [m]
-    double angle_threshold = 0.1745;      ///< Angle: connected if beta is larger [rad] (default 10 deg)
-    int search_cols = 2;                  ///< horizontal neighbours checked on each side (bridges empty columns) [-]
-    int search_rows = 1;                  ///< vertical neighbours checked above / below (bridges empty rings) [-]
-    std::size_t min_cluster_size = 15;    ///< smaller components are labelled noise (0) [-]
-    bool wrap_around = true;              ///< column 0 and column cols - 1 are neighbours (360 deg scan) [-]
+    FlicCriterion criterion;  ///< which test connects two neighbouring pixels
+    double distance_threshold;      ///< Euclidean: connected if the points are closer [m]
+    double angle_threshold;      ///< Angle: connected if beta is larger [rad] (default 10 deg)
+    int search_cols;                  ///< horizontal neighbours checked on each side (bridges empty columns) [-]
+    int search_rows;                  ///< vertical neighbours checked above / below (bridges empty rings) [-]
+    std::size_t min_cluster_size;    ///< smaller components are labelled noise (0) [-]
+    bool wrap_around;              ///< column 0 and column cols - 1 are neighbours (360 deg scan) [-]
 };
 
 /// Range image of one scan: for every pixel the index of its point (or -1 if empty) and its range.

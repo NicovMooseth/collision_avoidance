@@ -2,8 +2,10 @@
 
 ROS 2 Jazzy workspace for LiDAR-based drone collision avoidance.
 
-- `src/collision_avoidance`: `scan_to_constraint_node` (point cloud → half-plane constraints) and `cbf_node` (CBF safety filter)
-- `src/collision_avoidance_msgs`: `HalfPlaneArray` message
+- `src/clustering`: `flic_clustering_node` (LiDAR clustering and tracking → convex obstacles)
+- `src/cbf_safety_filter`: `cbf_node` (CBF safety filter)
+- `src/map_obstacles`: offline map obstacles and the shared `HalfPlane` type (plain C++ library)
+- `src/collision_avoidance_msgs`: messages (`LidarObstacleArray`, `TrackingStats`, ...)
 - `src/qpmad`: QP solver, git submodule
 
 ## Build

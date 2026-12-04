@@ -195,9 +195,9 @@ class FlicClusteringNode : public rclcpp::Node {
         clustering_map::Params map_params_;
         map_obstacles::MapObstacles obstacles_;  ///< of the offline map (map_params_.map.path), loaded once
 
-        clustering::ClusteringParams clustering_params_;  ///< tracking parameters of the library, from params_
-        clustering::FlicParams flic_params_;              ///< from params_.flic
-        clustering::SplitParams split_params_;            ///< from params_.split
+        clustering::ClusteringParams clustering_params_{};  ///< tracking parameters of the library, from params_
+        clustering::FlicParams flic_params_{};            ///< from params_.flic
+        clustering::SplitParams split_params_{};          ///< from params_.split
         clustering::RangeImage image_;                    ///< range image, reused for every scan
         std::vector<clustering::OrientedBox> previous_split_boxes_;  ///< boxes of the split clusters of the last scan
 

@@ -21,7 +21,6 @@
   <depend>collision_avoidance_msgs</depend>
   <depend>qpmad</depend>
   <depend>generate_parameter_library</depend>
-  <depend>pcd_constraints</depend>
   <depend>map_obstacles</depend>
 
   <exec_depend>launch</exec_depend>

@@ -568,7 +568,7 @@ namespace {
 
 /// @brief Range image layout from the node parameters (rings x azimuth bins, range limits as for the points).
 clustering::RangeImageParams rangeImageParams(const clustering::Params& params) {
-    clustering::RangeImageParams image;
+    clustering::RangeImageParams image{};
     image.rows = static_cast<int>(params.flic.image_rows);
     image.cols = static_cast<int>(params.flic.image_cols);
     image.min_range = params.range.min;
@@ -590,6 +590,7 @@ FlicClusteringNode::FlicClusteringNode()
     clustering_params_.max_association_distance = params_.history.max_association_distance;
     clustering_params_.min_matches = static_cast<std::size_t>(params_.history.min_matches);
     clustering_params_.reorient_ratio = params_.history.reorient_ratio;
+    clustering_params_.min_size = params_.history.min_size;
     // validation (one_of) guarantees "faces" or "centroid"
     clustering_params_.velocity_method = params_.history.velocity_method == "centroid"
                                              ? clustering::VelocityMethod::Centroid
@@ -613,6 +614,12 @@ FlicClusteringNode::FlicClusteringNode()
     split_params_.reuse_ratio = params_.split.reuse_ratio;
     split_params_.reuse_margin = params_.split.reuse_margin;
     split_params_.reuse_max_growth = params_.split.reuse_max_growth;
+    // validation (one_of) guarantees "split" or "patches"
+    split_params_.method =
+        params_.split.method == "patches" ? clustering::SplitMethod::Patches : clustering::SplitMethod::Split;
+    split_params_.patch_rows = static_cast<int>(params_.split.patch_rows);
+    split_params_.patch_cols = static_cast<int>(params_.split.patch_cols);
+    split_params_.min_patch_points = static_cast<std::size_t>(params_.split.min_patch_points);
     flic_params_.angle_threshold = params_.flic.angle_threshold_deg * M_PI / 180.0;
     flic_params_.search_cols = static_cast<int>(params_.flic.search_cols);
     flic_params_.search_rows = static_cast<int>(params_.flic.search_rows);
@@ -722,14 +729,28 @@ void FlicClusteringNode::cloudCallback(const sensor_msgs::msg::PointCloud2& clou
     const std::vector<std::vector<Eigen::Vector3d>> all_clusters = clustering::splitClusters(points, labels);
     timer.lap("flic");
 
+    // indices of each cluster's points into points (patches need their pixels in the range image)
+    std::vector<std::vector<std::size_t>> cluster_indices;
+    if (params_.split.enabled && split_params_.method == clustering::SplitMethod::Patches) {
+        cluster_indices.resize(all_clusters.size());
+        for (std::size_t i = 0; i < labels.size(); ++i) {
+            if (labels[i] > 0) {
+                cluster_indices[static_cast<std::size_t>(labels[i] - 1)].push_back(i);
+            }
+        }
+    }
+    const Eigen::Vector3d sensor_origin = T_WS.translation();
+
     // split: large clusters with a low fill factor (desks, chairs, shelves touching each other) are split into parts
-    // (boxes of the previous scan if they still fit, else splitBoxes); the points of each part are tracked as a cluster
+    // (boxes of the previous scan if they still fit, else splitBoxes or patchBoxes); the points of each part are tracked
+    // as a cluster
     std::vector<std::vector<Eigen::Vector3d>> clusters;  // tracked
     std::vector<clustering::OrientedBox> split_boxes;    // of this scan, for reuse and RViz
     int n_split = 0;   // clusters split
     int n_reused = 0;  // of them, with the previous scan's boxes
     std::vector<bool> claimed(previous_split_boxes_.size(), false);  // old boxes taken by a cluster of this scan
-    for (const auto& cluster : all_clusters) {
+    for (std::size_t k = 0; k < all_clusters.size(); ++k) {
+        const auto& cluster = all_clusters[k];
         if (!params_.split.enabled ||
             !clustering::needsSplit(cluster, clustering::fitAlignedBox(cluster, clustering_params_), split_params_)) {
             clusters.push_back(cluster);
@@ -742,7 +763,13 @@ void FlicClusteringNode::cloudCallback(const sensor_msgs::msg::PointCloud2& clou
             n_reused += boxes.empty() ? 0 : 1;
         }
         if (boxes.empty()) {
-            boxes = clustering::splitBoxes(cluster, split_params_);
+            boxes = split_params_.method == clustering::SplitMethod::Split
+                        ? clustering::splitBoxes(cluster, split_params_)
+                        : clustering::patchBoxes(image_, points, cluster_indices[k], sensor_origin, split_params_);
+        }
+        if (boxes.empty()) {  // patches: no pixel of the cluster in the image (should not happen)
+            clusters.push_back(cluster);
+            continue;
         }
         split_boxes.insert(split_boxes.end(), boxes.begin(), boxes.end());
         for (auto& part : clustering::partitionByBoxes(cluster, boxes)) {

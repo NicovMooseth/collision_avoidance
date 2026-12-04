@@ -108,7 +108,7 @@ target_link_libraries(<target> map_obstacles::map_obstacles_core)
 // drops obstacles that are not closed (warning on std::cerr)
 map_obstacles::MapObstacles map = map_obstacles::loadMapObstacles(path);
 for (const map_obstacles::MapObstacle& obs : map.map_obstacle) {
-    // obs.ID, obs.planes (pcd_constraints::HalfPlane: normal, offset)
+    // obs.ID, obs.planes (HalfPlane: normal, offset)
 }
 ```
 
@@ -118,5 +118,5 @@ for (const map_obstacles::MapObstacle& obs : map.map_obstacle) {
 | `isClosedObstacle(obstacle, horizontal_tol_deg = 5)` | closed-shape check (see above) |
 | `obstacleFeasibilityCheck(map, horizontal_tol_deg = 5)` | remove the obstacles that are not closed, returns their IDs |
 
-The `HalfPlane` type is `pcd_constraints::HalfPlane` (`pcd_constraints/constraints.hpp`), the one half-plane type of the
-workspace.
+The `HalfPlane` type (`map_obstacles::HalfPlane`, `include/map_obstacles/half_plane.hpp`) is the one half-plane type of
+the workspace; the other packages use it with `using HalfPlane = map_obstacles::HalfPlane;`.

@@ -1,11 +1,7 @@
-// Splitting of large, sparsely filled clusters (desks, chairs and shelves that touch each other): instead of one big,
-// mostly empty box, such a cluster is split into parts by a recursive minimum-volume split of its box (splitBoxes).
-// The points of each part (partitionByBoxes) are then tracked like any other cluster. To keep the parts stable over
-// the scans, the boxes of the previous scan are reused while they still fit (reuseBoxes).
-// All boxes are upright (z = map z, horizontal orientation by a PCA). Plain C++ / Eigen only.
 #pragma once
 
 #include "clustering/clustering.hpp"
+#include "clustering/range_image.hpp"
 
 #include <Eigen/Core>
 
@@ -14,21 +10,34 @@
 
 namespace clustering {
 
-/// Parameters of the cluster split.
+// How to split a cluster into boxes
+enum class SplitMethod {
+    Split,
+    Patches,
+};
+
+
+// --- structs ---
+
 struct SplitParams {
-    double max_fill_factor = 0.1;   ///< a cluster with a lower fill factor ...
-    double min_extent = 1.5;        ///< ... and a box side at least this long is split [m]
-    double fill_voxel = 0.1;        ///< voxel size for the fill factor [m]
-    double ratio = 0.6;             ///< a cut is made only if the two parts' volume is below this x the volume of the
-                                    ///< box [-]
-    double slice = 0.1;             ///< width of the slices the cut positions are chosen from [m]
-    int max_boxes = 10;             ///< at most this many boxes per cluster [-]
-    std::size_t min_box_points = 20;  ///< both parts of a cut need at least this many points [-]
-    double min_thickness = 0.3;     ///< minimum side length of a box [m]
-    bool reuse = true;              ///< keep the boxes of the previous scan if they still fit (reuseBoxes)
-    double reuse_ratio = 0.95;      ///< reuse: at least this fraction of the points within reuse_margin of an old box [-]
-    double reuse_margin = 0.2;      ///< reuse: points this close to an old box count as matched [m]
-    double reuse_max_growth = 0.2;  ///< reuse: the boxes may grow by at most this x their volume per scan [-]
+    SplitMethod method;               ///< Split (few boxes, minimum-volume cuts) or Patches (one box per pixel patch)
+    double max_fill_factor;           ///< a cluster with a lower fill factor ...
+    double min_extent;                ///< ... and a box side at least this long is split [m]
+    double fill_voxel;                ///< voxel size for the fill factor [m]
+    double ratio;                     ///< Split: a cut is made only if the two parts' volume is below this x the
+                                      ///< volume of the box [-]
+    double slice;                     ///< Split: width of the slices the cut positions are chosen from [m]
+    int max_boxes;                    ///< Split: at most this many boxes per cluster [-]
+    std::size_t min_box_points;       ///< Split: both parts of a cut need at least this many points [-]
+    int patch_rows;                   ///< Patches: pixels per patch in the range image (rows = rings) [-]
+    int patch_cols;                   ///< Patches: pixels per patch (columns = azimuth bins) [-]
+    std::size_t min_patch_points;     ///< Patches: patches with fewer points are dropped [-]
+    double min_thickness;             ///< minimum side length of a box (both methods) [m]
+    bool reuse;                       ///< keep the boxes of the previous scan if they still fit (reuseBoxes)
+    double reuse_ratio;               ///< reuse: at least this fraction of the points within reuse_margin of an
+                                      ///< old box [-]
+    double reuse_margin;              ///< reuse: points this close to an old box count as matched [m]
+    double reuse_max_growth;          ///< reuse: the boxes may grow by at most this x their volume per scan [-]
 };
 
 /// A box with arbitrary orientation: center, axes (columns: x, y, z of the box, a rotation; here upright,
@@ -46,6 +55,7 @@ struct OrientedBox {
     /// @brief Is p inside the box (up to eps [m])?
     bool contains(const Eigen::Vector3d& p, double eps = 1e-9) const;
 };
+
 
 /// @brief Side lengths of a box from fitAlignedBox (6 planes +u, -u, +w, -w, +z, -z) [m].
 Eigen::Vector3d alignedBoxExtent(const std::vector<HalfPlane>& box);
@@ -70,6 +80,20 @@ bool needsSplit(const std::vector<Eigen::Vector3d>& points, const std::vector<Ha
 ///        volumes compared). Linear in the number of points per split.
 /// @param points the cluster's points, world frame (at least one)
 std::vector<OrientedBox> splitBoxes(const std::vector<Eigen::Vector3d>& points, const SplitParams& params);
+
+/// @brief Patch boxes of one cluster (method Patches): its pixels in the range image are grouped into patches of
+///        patch_rows x patch_cols pixels; each patch with at least min_patch_points points becomes a box around them:
+///          axes: upright, z = map z, x = largest horizontal spread of the patch's points (horizontalMainAxis)
+///          extent: min / max of the points along each axis, plus half a pixel footprint; every side at least
+///                  min_thickness
+///        Points not in the image (pixelOf < 0) are skipped; the result can be empty.
+/// @param image range image of the scan (the cluster's points must have been entered: pixelOf)
+/// @param points all points of the scan (same indices as in image.build), world frame
+/// @param cluster indices of the cluster's points into points
+/// @param sensor_origin LiDAR position in the world frame at scan time (range of the points for the pixel footprint)
+std::vector<OrientedBox> patchBoxes(const RangeImage& image, const std::vector<Eigen::Vector3d>& points,
+                                    const std::vector<std::size_t>& cluster, const Eigen::Vector3d& sensor_origin,
+                                    const SplitParams& params);
 
 /// @brief Split a cluster's points by boxes: each point goes to the box that contains it, or else the nearest one
 ///        (distance to the box). Boxes without points give no part, so there are at most boxes.size() parts.

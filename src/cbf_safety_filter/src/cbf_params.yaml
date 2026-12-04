@@ -49,42 +49,36 @@ cbf:
       description: "Safe distance from obstacle [m]"
       validation:
         gt<>: [0.0]
-
     T_REACTION: 
       type: double
       default_value: 0.4
       description: "Simplified input delay of the drone [s]"
       validation:
         gt<>: [0.0]
-
     ALPHA:
       type: double
       default_value: 1.0
       description: "class-K gain: h_dot >= -ALPHA h [1/s]"
       validation:
         gt<>: [0.0]
-
     MAX_TILT:
       type: double
       default_value: 0.4363
       description: "Maximum total tilt angle of the drone, roll and pitch combined (tan² roll + tan² pitch <= tan² MAX_TILT) [rad]"
       validation:
         bounds<>: [-0.7, 0.7]
-
     MAX_V_Z:
       type: double
       default_value: 6.0
       description: "Maximum vertical velocity [m/s]"
       validation:
         gt<>: [0.0]
-
     DT:
       type: double
       default_value: 0.0667
       description: "Command period (15 Hz on /control_input/mux): each sent input is applied for DT in the state prediction [s]"
       validation:
         gt<>: [0.0]
-    
     METHOD:
       type: string
       default_value: "max_h"
@@ -92,7 +86,6 @@ cbf:
       read_only: true
       validation:
         one_of<>: [["max_h", "LSE"]]
-
     K_LSE:
       type: double
       default_value: 10.0
@@ -110,6 +103,12 @@ cbf:
         gt<>: [0.0]
 
   model:
+    g:
+      type: double
+      default_value: 9.81
+      description: "Gravitational acceleration [m/s^2]"
+      validation:
+        gt<>: [0.0]
     C:
       type: double
       default_value: 0.26

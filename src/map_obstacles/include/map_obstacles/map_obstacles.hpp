@@ -3,12 +3,12 @@
 // points), so that none of them depends on another.
 // Plain C++ / Eigen only — no ROS includes (convention rule 1).
 //
-// Convention (pcd_constraints::HalfPlane): the unit normal points out of the obstacle towards free space, the free
+// Convention (HalfPlane, half_plane.hpp): the unit normal points out of the obstacle towards free space, the free
 // side of a plane is normal.dot(p) + offset >= 0, and p is inside the obstacle iff normal.dot(p) + offset < 0 for
 // all its planes. Map / world frame.
 #pragma once
 
-#include "pcd_constraints/constraints.hpp"
+#include "map_obstacles/half_plane.hpp"
 
 #include <Eigen/Core>
 
@@ -17,8 +17,6 @@
 #include <vector>
 
 namespace map_obstacles {
-
-using pcd_constraints::HalfPlane;
 
 /// @brief Convex obstacle of the offline map: the intersection of the obstacle sides of its half-planes.
 struct MapObstacle {

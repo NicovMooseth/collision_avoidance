@@ -1,10 +1,8 @@
-// Implementation of cbf_node: read parameters, keep the latest state and obstacles,
-// convert ROS messages <-> library types and publish. No CBF math belongs here.
 #include "cbf_safety_filter/nodes/cbf_node.hpp"
 
 #include "cbf_safety_filter/cbf_filter.hpp"
 
-#include "map_obstacles/map_obstacles.hpp"  // MapObstacle, loadMapObstacles, polytopeMesh
+#include "map_obstacles/map_obstacles.hpp"
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
 
@@ -29,8 +27,8 @@ std::string resolveMapPath(const std::string& path) {
     return (std::filesystem::path(ament_index_cpp::get_package_share_directory("map_obstacles")) / p).string();
 }
 
-/// @brief Obstacle of the offline map -> obstacle of the filter. Same fields as a LiDAR obstacle; the tracking
-///        fields get the MAP defaults (never measured, not moving). The planes are pcd_constraints::HalfPlane in
+/// @brief Obstacle of the OFFLINE MAP -> obstacle of the filter. Same fields as a LiDAR obstacle; the tracking
+///        fields get the MAP defaults (never measured, not moving). The planes are map_obstacles::HalfPlane in
 ///        both, so they are copied as they are.
 cbf_safety_filter::Obstacle toFilterObstacle(const map_obstacles::MapObstacle& obs) {
     cbf_safety_filter::Obstacle obstacle;
@@ -69,16 +67,16 @@ ekf_estimator::StateVec toStateVec(const nav_msgs::msg::Odometry& msg) {
     x(DROLL) = roll;   x(DPITCH) = pitch;  // tilt angles
     x(WROLL) = w.x;    x(WPITCH) = w.y;    // tilt rates (body rates, close to angle rates for small tilts)
     x(YAW) = yaw;
-    x(UF_ROLL)  = roll;                    // TODO: Is this needed? How much is this affecting estimation of state ~0.1 s ahead
+    x(UF_ROLL)  = roll;
     x(UF_PITCH) = pitch;
     return x;
 }
 
 
-/// @brief shape_msgs/Plane coef = [n_x, n_y, n_z, offset] -> HalfPlane (same convention: free side n·p + offset >= 0).
-pcd_constraints::HalfPlane toHalfPlane(const shape_msgs::msg::Plane& plane) {
+/// @brief shape_msgs/Plane coef = [n_x, n_y, n_z, offset] -> HalfPlane
+cbf_safety_filter::HalfPlane toHalfPlane(const shape_msgs::msg::Plane& plane) {
     const auto& c = plane.coef;
-    pcd_constraints::HalfPlane hp;
+    cbf_safety_filter::HalfPlane hp;
     hp.normal = Eigen::Vector3d(c[0], c[1], c[2]);
     hp.offset = c[3];
     return hp;
@@ -97,7 +95,7 @@ std::vector<cbf_safety_filter::Obstacle> toFilterObstacles(const collision_avoid
     for (const auto& o : msg.obstacles) {
         cbf_safety_filter::Obstacle obstacle;
         obstacle.id = o.id;
-        obstacle.motion = static_cast<int>(o.motion);  // STATIC (0) or LINEAR (1)
+        obstacle.motion = static_cast<int>(o.motion);
         obstacle.last_seen = toTime(o.last_seen);
         obstacle.lifetime = o.lifetime;
         obstacle.num_matches = o.num_matches;
@@ -137,7 +135,7 @@ geometry_msgs::msg::TwistStamped toInputMsg(const ekf_estimator::InputVec& input
 
 /// @brief Generated ROS parameters -> barrier function parameters of the core library.
 cbf_safety_filter::BarrierFunctionParams toBarrierFunctionParams(const cbf::Params& p) {
-    cbf_safety_filter::BarrierFunctionParams bf;
+    cbf_safety_filter::BarrierFunctionParams bf{};
     bf.r_safety   = p.barrier_function.R_SAFETY;
     bf.t_reaction = p.barrier_function.T_REACTION;
     bf.alpha      = p.barrier_function.ALPHA;
@@ -151,9 +149,10 @@ cbf_safety_filter::BarrierFunctionParams toBarrierFunctionParams(const cbf::Para
     return bf;
 }
 
-/// @brief Generated ROS parameters -> drone model parameters (g keeps its default).
+/// @brief Generated ROS parameters -> drone model parameters.
 ekf_estimator::ModelParams toModelParams(const cbf::Params& p) {
-    ekf_estimator::ModelParams m;
+    ekf_estimator::ModelParams m{};
+    m.g               = p.model.g;
     m.C               = p.model.C;
     m.OMEGA_0         = p.model.omega_0;
     m.ETA             = p.model.ETA;
@@ -172,7 +171,7 @@ geometry_msgs::msg::Point toPoint(const Eigen::Vector3d& p) {
     return point;
 }
 
-/// Draw h_obs as text above each boundary (ns "cbf_h"). Disabled for now.
+/// Draw h_obs as text above each boundary (ns "cbf_h")
 constexpr bool kShowBarrierText = false;
 
 /// @brief CBF boundary of every obstacle the filter used (FilterDebug), as markers. Starts with DELETEALL, so
@@ -193,9 +192,9 @@ constexpr bool kShowBarrierText = false;
 visualization_msgs::msg::MarkerArray toBarrierMarkers(const std_msgs::msg::Header& header,
                                                       const cbf_safety_filter::FilterDebug& debug,
                                                       const std::vector<cbf_safety_filter::Obstacle>& obstacles,
-                                                      double h_max, double marker_distance) {
+                                                      double h_max_vis, double marker_distance) {
     using visualization_msgs::msg::Marker;
-    constexpr double kOnPlaneTol = 1e-3;  // [m] same tolerance as polytopeMesh() for "corner lies on the plane"
+    constexpr double kOnPlaneTol = 1e-3;
 
     visualization_msgs::msg::MarkerArray markers;
     Marker clear;
@@ -204,8 +203,8 @@ visualization_msgs::msg::MarkerArray toBarrierMarkers(const std_msgs::msg::Heade
     markers.markers.push_back(clear);
 
     for (const cbf_safety_filter::ObstacleBarrier& barrier : debug.barriers) {
-        if (barrier.h_obs >= h_max) {
-            continue;  // far from the boundary: not relevant (also saves the polytopeMesh() call)
+        if (barrier.h_obs >= h_max_vis) {
+            continue;
         }
 
         // planes to draw: the true boundary, or the obstacle moved out by marker_distance + velocity margin
@@ -291,15 +290,16 @@ visualization_msgs::msg::MarkerArray toBarrierMarkers(const std_msgs::msg::Heade
 }  // namespace
 
 CbfNode::CbfNode() : Node("cbf_node") {
+    // PARAMS
     param_listener_ = 
         std::make_unique<cbf::ParamListener>(get_node_parameters_interface());
     params_ = param_listener_->get_params();
 
-    // convert the ROS parameters once into the types of the core library
+    // params conversion
     bf_params_ = toBarrierFunctionParams(params_);
     model_.emplace(toModelParams(params_));
 
-    // obstacles of the offline map (static, loaded once), used together with the LiDAR obstacles of every scan
+    // --- MAP LOADING ---
     const std::string map_path = resolveMapPath(params_.map.path);
     for (const auto& obs : map_obstacles::loadMapObstacles(map_path).map_obstacle) {
         
@@ -307,11 +307,7 @@ CbfNode::CbfNode() : Node("cbf_node") {
     }
     RCLCPP_INFO(get_logger(), "loaded %zu map obstacles from %s", map_obstacles_.size(), map_path.c_str());
 
-    // PUBLISHER
-    input_pub_ = create_publisher<geometry_msgs::msg::TwistStamped>(params_.topics.output.safe_command, rclcpp::QoS(10));
-    constraint_marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(params_.topics.output.constraint_marker, rclcpp::QoS(10));
-
-    // SUBSCRIBERS
+    // --- SUBSCRIBERS ---
     input_sub_ = create_subscription<geometry_msgs::msg::TwistStamped>(
         params_.topics.input.nominal_command, rclcpp::SensorDataQoS(),
         [this](const geometry_msgs::msg::TwistStamped& msg) {controllerCallback(msg); }
@@ -325,19 +321,29 @@ CbfNode::CbfNode() : Node("cbf_node") {
     tracked_obstacle_sub_ = create_subscription<collision_avoidance_msgs::msg::LidarObstacleArray>(
         params_.topics.input.tracked_obstacles, rclcpp::SensorDataQoS(),
         [this](const collision_avoidance_msgs::msg::LidarObstacleArray& msg) {trackedObstacleCallback(msg); });
+
+    // --- PUBLISHERS ---
+    input_pub_ = create_publisher<geometry_msgs::msg::TwistStamped>(params_.topics.output.safe_command, rclcpp::QoS(10));
+    constraint_marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(params_.topics.output.constraint_marker, rclcpp::QoS(10));
+
 }
 
 void CbfNode::trackedObstacleCallback(const collision_avoidance_msgs::msg::LidarObstacleArray& msg) {
     tracked_obstacles_ = toFilterObstacles(msg);
 }
 
+void CbfNode::stateCallback(const nav_msgs::msg::Odometry& msg) {
+    state_ = toStateVec(msg);
+    state_frame_ = msg.header.frame_id;
+}
+
 void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
     if (!state_) {
-        return;  // no state estimate yet: nothing to filter with
+        return;
     }
     const rclcpp::Time t = now();
 
-    // drop commands the drone already applies (sent more than INPUT_DELAY_SEC ago)
+    // update u_sent and pending_ 
     const rclcpp::Time cutoff = t - rclcpp::Duration::from_seconds(model_->params().INPUT_DELAY_SEC);
     while (!pending_.empty() && pending_.front().first < cutoff) {
         pending_.pop_front();
@@ -347,20 +353,25 @@ void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
         u_sent.push_back(u_pending);
     }
 
+    // reference input from msg
     const ekf_estimator::InputVec u_ref = toInputVec(msg);
 
-    // all obstacles: offline map and FLIC tracked obstacles (latest scan)
+    // load all obstacles: offline map and FLIC tracked obstacles
     std::vector<cbf_safety_filter::Obstacle> obstacles;
     obstacles.reserve(map_obstacles_.size() + tracked_obstacles_.size());
     obstacles.insert(obstacles.end(), map_obstacles_.begin(), map_obstacles_.end());
     obstacles.insert(obstacles.end(), tracked_obstacles_.begin(), tracked_obstacles_.end());
 
+    // initialize optimization variables
     ekf_estimator::InputVec u = u_ref;
     double slack = 0.0;
     int num_rows = 0;
-    // the barriers for the markers are only computed if someone listens
+
+    // check if markers should be computed
     const bool publish_markers = constraint_marker_pub_->get_subscription_count() > 0;
     cbf_safety_filter::FilterDebug debug;
+
+    // --- CBF OPTIMIZATION CALL ---
     if (!cbf_safety_filter::safety_filter(*state_, obstacles, u_sent, u_ref, u,
                                             *model_, bf_params_, slack, num_rows,
                                             publish_markers ? &debug : nullptr)) {
@@ -371,6 +382,7 @@ void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
     // keep yaw rate
     u(ekf_estimator::YAW_RATE) = u_ref(ekf_estimator::YAW_RATE);
 
+    // create message to publish
     auto out = toInputMsg(u);
     out.header.stamp = t;
     out.header.frame_id = msg.header.frame_id;
@@ -380,9 +392,10 @@ void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
     // publish num_rows on out.twist.angular.y
     out.twist.angular.y = num_rows;
 
+    // --- PUBLISH COMMAND ---
     input_pub_->publish(out);
 
-    // CBF boundary of every obstacle, in the frame of the state estimate (the obstacles are in the same frame)
+    // publish cbf markers for visualization / debugging
     if (publish_markers) {
         std_msgs::msg::Header header;
         header.stamp = t;
@@ -391,12 +404,6 @@ void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
                                                          params_.visualization.MARKER_DISTANCE));
     }
 
-    // remember what was sent, for the delay prediction
-    // (bag replay: the drone flew the nominal commands, so store u_ref instead of u there)
+    // store applied input for next state prediction
     pending_.emplace_back(t, u);
-}
-
-void CbfNode::stateCallback(const nav_msgs::msg::Odometry& msg) {
-    state_ = toStateVec(msg);
-    state_frame_ = msg.header.frame_id;
 }

@@ -39,7 +39,7 @@ obstacle contains:
 | `planes` | 6 planes of the box around the cluster |
 
 A plane `coef = [n_x, n_y, n_z, b]` is a half-plane with unit normal $n$ pointing **out of the obstacle**, with free side
-$n^\top p + b \ge 0$ (same convention as the map CSV and `pcd_constraints::HalfPlane`). The obstacle is the
+$n^\top p + b \ge 0$ (same convention as the map CSV and `map_obstacles::HalfPlane`). The obstacle is the
 intersection of the other sides. All positions are in the world frame of the state estimate (`map`).
 
 Only confirmed tracks are published (see [Tracking](#tracking)). Tracks not matched in the current scan stay in the
@@ -102,12 +102,20 @@ if
 - its fill factor (occupied voxels of size `split.fill_voxel` × voxel volume / box volume) is below
   `split.max_fill_factor`.
 
-**Split** (`splitBoxes`): recursive minimum-volume split of the cluster's box, in its upright frame. Along each axis the
+The boxes come from one of two methods (`split.method`):
+
+**Split** (`"split"`, default, `splitBoxes`): recursive minimum-volume split of the cluster's box, in its upright frame. Along each axis the
 points are sorted into slices of `split.slice`; running min / max from both ends give the tight box on each side of
 every slice boundary, so the volume of the two parts is known for every cut in one pass. The cut with the smallest
 volume is taken if it is below `split.ratio` × the box volume and both parts have at least `split.min_box_points`
 points. This repeats on the largest box until no cut passes or there are `split.max_boxes` boxes. Every side is at
 least `split.min_thickness`. Gives a few boxes, e.g. one for the desks and one for a pole standing on them.
+
+**Patches** (`"patches"`, `patchBoxes`): the cluster's pixels in the range image are grouped into patches of
+`split.patch_rows` × `split.patch_cols` pixels, and each patch becomes one upright box ($z$ = map $z$, horizontal
+orientation from a PCA of the patch's own points) around its points, plus half a pixel footprint, every side at least
+`split.min_thickness`. Gives a tight fit, but many small, overlapping boxes (about 60 per scan for the desks in the
+office bag instead of 3–4), and each one becomes a track.
 
 **Reuse** (`reuseBoxes`, `split.reuse`): to keep the parts stable over the scans, the boxes of the previous scan are
 kept if they still fit. Every point of the cluster is assigned to its nearest old box. If at least `split.reuse_ratio`
@@ -208,14 +216,17 @@ values below are those of `config/flic_clustering.yaml`.
 | `flic.wrap_around` | true | – | first and last column are neighbours |
 | `flic.image_rows` / `flic.image_cols` | 128 / 450 | – | rings / azimuth bins (0.8°) |
 | `split.enabled` | true | – | split large, sparsely filled clusters into parts |
+| `split.method` | `split` | – | `split` (recursive minimum-volume split) or `patches` (one box per pixel patch) |
 | `split.max_fill_factor` | 0.1 | – | fill factor below this ... |
 | `split.min_extent` | 1.5 | m | ... and longest box side at least this → split |
 | `split.fill_voxel` | 0.1 | m | voxel size of the fill factor |
-| `split.ratio` | 0.6 | – | cut only if the two parts have less than this × the volume |
-| `split.slice` | 0.1 | m | slice width of the cut positions |
-| `split.max_boxes` | 10 | – | parts per cluster |
-| `split.min_box_points` | 20 | – | points per part of a cut |
-| `split.min_thickness` | 0.3 | m | minimum side of a split box |
+| `split.ratio` | 0.6 | – | `split`: cut only if the two parts have less than this × the volume |
+| `split.slice` | 0.1 | m | `split`: slice width of the cut positions |
+| `split.max_boxes` | 10 | – | `split`: parts per cluster |
+| `split.min_box_points` | 20 | – | `split`: points per part of a cut |
+| `split.patch_rows` | 8 | – | `patches`: rows (rings) per patch |
+| `split.patch_cols` | 8 | – | `patches`: columns (azimuth bins) per patch |
+| `split.min_thickness` | 0.3 | m | minimum side of a box (both methods) |
 | `split.reuse` | true | – | keep the previous scan's boxes if they still fit |
 | `split.reuse_ratio` | 0.95 | – | `reuse`: fraction of points within `reuse_margin` of an old box |
 | `split.reuse_margin` | 0.2 | m | `reuse`: matching distance |

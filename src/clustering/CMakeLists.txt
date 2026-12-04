@@ -19,7 +19,6 @@ find_package(shape_msgs REQUIRED)
 find_package(collision_avoidance_msgs REQUIRED)
 find_package(diagnostic_msgs REQUIRED)
 find_package(generate_parameter_library REQUIRED)
-find_package(pcd_constraints REQUIRED)
 find_package(map_obstacles REQUIRED)
 
 # ---- Algorithm library: plain C++, no ROS (exported) ----
@@ -29,7 +28,7 @@ target_include_directories(${PROJECT_NAME}_core PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(${PROJECT_NAME}_core PUBLIC
-  Eigen3::Eigen pcd_constraints::pcd_constraints_core map_obstacles::map_obstacles_core)
+  Eigen3::Eigen map_obstacles::map_obstacles_core)
 
 # ---- Parameters (generated ParamListeners) ----
 generate_parameter_library(${PROJECT_NAME}_parameters src/clustering_params.yaml)
@@ -60,6 +59,6 @@ install(DIRECTORY config/ DESTINATION share/${PROJECT_NAME}/config)
 
 # lets other packages do find_package(clustering) + link clustering::clustering_core
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
-ament_export_dependencies(Eigen3 pcd_constraints map_obstacles)
+ament_export_dependencies(Eigen3 map_obstacles)
 
 ament_package()

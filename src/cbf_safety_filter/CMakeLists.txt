@@ -1,6 +1,6 @@
 # Build description of cbf_safety_filter:
 #   - cbf_safety_filter_core: plain C++ library (CBF + EKF drone model), no ROS.
-#     Uses the HalfPlane type from pcd_constraints.
+#     Uses the HalfPlane type from map_obstacles.
 #   - cbf_parameters: generated ParamListener from src/cbf_params.yaml
 #   - executable cbf_app (loads the map obstacles with the map_obstacles library)
 # Every new dependency needs a find_package() here AND a <depend> in package.xml.
@@ -25,8 +25,7 @@ find_package(visualization_msgs REQUIRED)
 find_package(collision_avoidance_msgs REQUIRED)
 find_package(generate_parameter_library REQUIRED)
 find_package(qpmad REQUIRED)
-find_package(pcd_constraints REQUIRED)
-find_package(map_obstacles REQUIRED)  # MapObstacle and loadMapObstacles (node only, not the core)
+find_package(map_obstacles REQUIRED)  # HalfPlane (core), MapObstacle and loadMapObstacles (node)
 
 # ---- Algorithm library: plain C++, no ROS ----
 add_library(${PROJECT_NAME}_core
@@ -35,7 +34,7 @@ add_library(${PROJECT_NAME}_core
 )
 target_include_directories(${PROJECT_NAME}_core PUBLIC include)
 target_link_libraries(${PROJECT_NAME}_core PUBLIC
-  Eigen3::Eigen qpmad::qpmad pcd_constraints::pcd_constraints_core)
+  Eigen3::Eigen qpmad::qpmad map_obstacles::map_obstacles_core)
 
 # ---- Parameters (generated ParamListener) ----
 generate_parameter_library(cbf_parameters src/cbf_params.yaml)

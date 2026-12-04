@@ -20,7 +20,7 @@ cbf_node:
       MAX_TILT: 0.2618 # 15 deg
       MAX_V_Z: 6.0
       DT: 0.0667   # 15 Hz
-      METHOD: "max_h"   # "LSE" or "max_h"
+      METHOD: "LSE"   # "LSE" or "max_h"
       K_LSE: 10.0       # [1/m], only for LSE: at most log(6)/10 = 0.18 m conservative for a box
 
     optimization:
@@ -31,6 +31,7 @@ cbf_node:
       MARKER_DISTANCE: 0.2  # [m] marker distance to its obstacle at rest (+ velocity margin); < 0: true boundary
 
     model:
+      g: 9.81
       C: 0.26
       omega_0: 18.89
       ETA: 0.921

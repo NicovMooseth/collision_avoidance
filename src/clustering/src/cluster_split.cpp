@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -13,6 +14,8 @@
 namespace clustering {
 
 namespace {
+
+constexpr double PI = 3.141592653589793;
 
 /// @brief Axes of an upright box: x = direction of the largest horizontal spread (horizontalMainAxis, as in
 ///        fitAlignedBox), y = x rotated by +90 deg about z, z = map z. Right-handed.
@@ -225,6 +228,61 @@ std::vector<OrientedBox> splitBoxes(const std::vector<Eigen::Vector3d>& points, 
         box.axes = axes;
         box.center = axes * mid;
         box.half_extent = 0.5 * (part.hi - part.lo).cwiseMax(params.min_thickness);
+        boxes.push_back(box);
+    }
+    return boxes;
+}
+
+std::vector<OrientedBox> patchBoxes(const RangeImage& image, const std::vector<Eigen::Vector3d>& points,
+                                    const std::vector<std::size_t>& cluster, const Eigen::Vector3d& sensor_origin,
+                                    const SplitParams& params) {
+    const int cols = image.cols();
+    const int patch_rows = std::max(1, params.patch_rows);
+    const int patch_cols = std::max(1, params.patch_cols);
+    const double half_pixel_angle = PI / static_cast<double>(cols);  // half of the azimuth step [rad]
+
+    // points of the cluster per patch (patch = block of patch_rows x patch_cols pixels)
+    std::map<std::pair<int, int>, std::vector<Eigen::Vector3d>> patches;
+    for (const std::size_t i : cluster) {
+        const int pixel = image.pixelOf(i);
+        if (pixel < 0) {
+            continue;
+        }
+        patches[{(pixel / cols) / patch_rows, (pixel % cols) / patch_cols}].push_back(points[i]);
+    }
+
+    std::vector<OrientedBox> boxes;
+    boxes.reserve(patches.size());
+    for (const auto& [key, pts] : patches) {
+        if (pts.size() < params.min_patch_points) {
+            continue;
+        }
+        const Eigen::Matrix3d axes = uprightAxes(pts);
+
+        // extent of the points in the box frame
+        Eigen::Vector3d lo = Eigen::Vector3d::Constant(std::numeric_limits<double>::infinity());
+        Eigen::Vector3d hi = -lo;
+        double range_sum = 0.0;
+        for (const auto& p : pts) {
+            const Eigen::Vector3d local = axes.transpose() * p;
+            lo = lo.cwiseMin(local);
+            hi = hi.cwiseMax(local);
+            range_sum += (p - sensor_origin).norm();
+        }
+        // half a pixel footprint around the points on every axis; every side at least min_thickness (flat patches)
+        const double margin = range_sum / static_cast<double>(pts.size()) * half_pixel_angle;
+        for (int k = 0; k < 3; ++k) {
+            lo(k) -= margin;
+            hi(k) += margin;
+            const double grow = std::max(0.0, params.min_thickness - (hi(k) - lo(k))) / 2.0;
+            lo(k) -= grow;
+            hi(k) += grow;
+        }
+
+        OrientedBox box;
+        box.axes = axes;
+        box.half_extent = 0.5 * (hi - lo);
+        box.center = axes * (0.5 * (hi + lo));
         boxes.push_back(box);
     }
     return boxes;

@@ -19,18 +19,17 @@ flic_clustering_node:
         split_markers: "/clustering/flic/split_markers"
 
     state:
-      buffer_duration: 1.0    # clouds arrive ~0.12 s after their stamp
-      max_time_offset: 0.20   # states come at 50 Hz: nearest one is <= 10 ms away
+      buffer_duration: 1.0    # [s] clouds arrive ~0.12 s after their stamp
+      max_time_offset: 0.20   # [s] states come at 50 Hz: nearest one is <= 10 ms away
 
     extrinsics:
       fast_lio_to_body:
-        translation: [0.0, 0.0, 0.0]   # the LiDAR is taken as the drone's center
+        translation: [0.0, 0.0, 0.0]
         rotation:
           [0.00000000, -0.02565353,  0.99967089,
            0.99999986, -0.00052343, -0.00001343,
            0.00052360,  0.99967076,  0.02565352]
            
-    # distance to the LiDAR, as in scan_to_constraint; min drops the no-echo points at (0, 0, 0)
     range:
       min: 0.3
       max: 7.0
@@ -38,7 +37,6 @@ flic_clustering_node:
     debug:
       publish_timing: false   # time per processing step on topics.output.timing
 
-    # RViz drawing of the map (only the drawing, the map removal uses all obstacles)
     map_visualization:
       hide_ceiling: true    # leave out the ceiling for a view from above
       ceiling_band: 1.0     # [m] obstacles starting within this of the map top are ceiling
@@ -48,26 +46,31 @@ flic_clustering_node:
 
     history:
       num_measurements: 5     # per track
-      min_measurements: 3     # before the velocity is estimated
+      min_measurements: 4     # before the velocity is estimated
       max_static_speed: 0.75   # [m/s], slower tracks are static
       lidar_frequency: 10
-      min_matches: 3          # scans a track must be matched in before it is published
+      min_matches: 4          # scans a track must be matched in before it is published
       velocity_method: "faces"  # "faces" (both box faces must move) or "centroid"
       reorient_ratio: 0.2     # keep the box orientation unless the PCA footprint is this much smaller
+      min_size: 0.1           # [m] minimum box side of a track (flat clusters are widened)
       tentative_missed_scans: 1   # missed scans an unconfirmed track survives (lost scans)
       track_timeout: 0.5      # [s], 5 scans at 10 Hz
 
     # large, sparsely filled clusters (desks, shelves, ...) -> split into parts, each tracked like any other cluster
     split:
       enabled: true
+      method: "split"        # "split" (few boxes, minimum-volume split) or "patches" (one box per pixel patch)
       max_fill_factor: 0.1   # fill factor below this ...
       min_extent: 1.5        # ... and longest box side above this [m] -> split
       fill_voxel: 0.1        # [m] voxel for the fill factor
-      ratio: 0.8             # cut only if the two parts have less than this x the volume
-      slice: 0.1             # [m] slice width of the cut positions
-      max_boxes: 10          # parts per cluster
-      min_box_points: 20     # points per part of a cut
-      min_thickness: 0.3     # [m] minimum box side
+      ratio: 0.8             # split: cut only if the two parts have less than this x the volume
+      slice: 0.1             # [m] split: slice width of the cut positions
+      max_boxes: 10          # split: parts per cluster
+      min_box_points: 20     # split: points per part of a cut
+      patch_rows: 8          # patches: pixels per patch (rings)
+      patch_cols: 8          # patches: pixels per patch (azimuth bins)
+      min_patch_points: 1    # patches: patches with fewer points are dropped
+      min_thickness: 0.3     # [m] minimum box side (both methods)
       reuse: true            # keep the previous scan's boxes if they still fit
       reuse_ratio: 0.95      # reuse: fraction of points within reuse_margin of an old box
       reuse_margin: 0.2      # [m] reuse: matching distance
@@ -84,5 +87,3 @@ flic_clustering_node:
       wrap_around: true         # column 0 and the last column are neighbours (360 deg)
       image_rows: 128           # rings
       image_cols: 450           # 360 deg / 0.8 deg
-
-    # map.path: in map_obstacles/config/map.yaml (shared with cbf_node)

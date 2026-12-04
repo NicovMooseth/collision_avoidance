@@ -1,21 +1,11 @@
-// Implementation of the CBF safety filter: the barrier function h_i(x) of each plane, combined into one barrier
-// function per obstacle, the CBF condition dh/dt >= -alpha * h, and the (QP) solve for the safe command.
-// File-local helpers (dynamics model, QP setup) go in the anonymous namespace.
-//
-// The decision variable is the acceleration a = [a_fwd, a_lat, az] of the drone in the yaw-aligned body frame
-// (x forward, y left, z up), because the CBF condition is linear in it and the tilt commands act in that frame.
-// The CBF rows are derived in the world frame (normals, velocity) and rotated into the body frame by the yaw.
-// The reference command is converted to a reference acceleration, the QP finds the closest safe acceleration,
-// and that is converted back to a command.
-
 #include "cbf_safety_filter/cbf_filter.hpp"
 
 #include <qpmad/solver.h>
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <exception>
+#include <limits>
 #include <utility>
 
 using namespace ekf_estimator;
@@ -24,24 +14,20 @@ namespace cbf_safety_filter {
 
 namespace {
 
-    /// @brief Predict the state at which a newly computed command starts to act.
-    ///        Commands take input_delay_sec to reach the drone, so the ones already sent (u_sent) will be
-    ///        applied first. Integrating the model over them gives the state the new command acts on.
-    /// @param x current state of the drone (copied, then integrated forward)
-    /// @param model contains the system dynamics and describes the drone input/output behaviour
-    /// @param u_sent inputs that were sent but are not applied to the drone yet, oldest first
-    /// @param dt [s] time each pending input is applied (command period, bf_params.dt)
-    /// @return the predicted state x_hat
-    StateVec estimate_state(StateVec x, const DroneModel& model, const std::deque<InputVec>& u_sent, double dt) {
-        // one RK4 step per pending input
-        for (const InputVec& u : u_sent) {
-            x = model.rk4Step(x, u, dt);
-        }
-        return x;
-    }
+    // --- structs ---
 
     /// Number of sides of the polygon that approximates the tilt limit |a_h| <= g tan(max_tilt) in the QP.
     constexpr int N_TILT = 64;
+
+    /// @brief One CBF row of a single half-plane, with its h.
+    struct PlaneRow {
+        Eigen::RowVector3d A;  ///< row in the world-frame acceleration a_W
+        double b;
+        double h;              ///< [m] barrier function of the plane, compute_h()
+    };
+
+
+    // --- drone input limits ---
 
     /// @brief Radius of the tilt disc: the horizontal acceleration at the total tilt limit.
     ///        Holding altitude, the vertical thrust carries the weight (T cos θ = m g) and the horizontal
@@ -65,9 +51,85 @@ namespace {
         return tilt_disc_radius(bf_params, model_params) * std::cos(M_PI / N_TILT);
     }
 
+
+    // --- Drone model --- 
+
+    /// @brief Linear drag of the drone: c*vx in x, c*vy in y and 0 in z (z is handled by the
+    ///        vertical velocity loop).
+    /// @param v velocity vector of the current state
+    /// @param model_params contains the drag coefficient C
+    /// @return drag acceleration [m/s^2] that reduces the velocity in each direction
+    Eigen::Vector3d drag_term(const Eigen::Vector3d& v, const ModelParams& model_params) {
+        return {model_params.C * v.x(), model_params.C * v.y(), 0.0};
+    }
+
+    /// @brief Convert a command into the body-frame acceleration it produces; inverse of to_command().
+    ///          a_fwd = g * tan(pitch),  a_lat = -g * tan(roll)   (as in DroneModel::f)
+    ///          az = (v_z_cmd - vz_hat) * tauz_inv
+    /// @param x_hat predicted state (for the current vertical velocity)
+    /// @param u_ref reference command
+    /// @param model_params drone model parameters (g, TAUZ_INV)
+    /// @return reference acceleration a_ref [m/s^2], body frame
+    Eigen::Vector3d to_acceleration(const StateVec& x_hat, const InputVec& u_ref, const ModelParams& model_params) {
+        const double g = model_params.g;
+        return {g * std::tan(u_ref(ekf_estimator::U_PITCH)), -g * std::tan(u_ref(ekf_estimator::U_ROLL)),
+                (u_ref(ekf_estimator::U_VEL_Z) - x_hat(ekf_estimator::VZ)) * model_params.TAUZ_INV};
+    }
+
+    /// @brief Convert a (safe) body-frame acceleration into a command; inverse of to_acceleration().
+    ///          pitch = atan(a_fwd / g),  roll = -atan(a_lat / g)   (as in DroneModel::f)
+    ///          v_z   = vz_hat + az / tauz_inv   (first-order vertical velocity response, TAUZ_INV)
+    ///        The QP keeps |a_h| inside the tilt disc already; as a numerical safety net a longer a_h is scaled
+    ///        back onto the disc (keeps its direction, unlike clamping roll and pitch on their own).
+    ///        All outputs are clamped to the command limits.
+    /// @param x_hat predicted state (for the current vertical velocity)
+    /// @param a acceleration from the QP, body frame [a_fwd, a_lat, az]
+    /// @param bf_params command limits (max_tilt, max_v_z)
+    /// @param model_params drone model parameters (g, TAUZ_INV)
+    /// @return command with pitch, roll and vertical velocity set, all other entries 0
+    InputVec to_command(const StateVec& x_hat, const Eigen::Vector3d& a,
+                        const BarrierFunctionParams& bf_params, const ModelParams& model_params) {
+        const double g = model_params.g;
+
+        Eigen::Vector2d a_h = a.head<2>();  // [a_fwd, a_lat]
+        const double radius = tilt_disc_radius(bf_params, model_params);
+        if (a_h.norm() > radius) {
+            a_h *= radius / a_h.norm();
+        }
+
+        InputVec u = InputVec::Zero();
+        u(ekf_estimator::U_PITCH) = std::clamp(std::atan(a_h.x() / g), -bf_params.max_tilt, bf_params.max_tilt);
+        u(ekf_estimator::U_ROLL) = std::clamp(-std::atan(a_h.y() / g), -bf_params.max_tilt, bf_params.max_tilt);
+        u(ekf_estimator::U_VEL_Z) = std::clamp(x_hat(ekf_estimator::VZ) + a.z() / model_params.TAUZ_INV,
+                                            -bf_params.max_v_z, bf_params.max_v_z);
+        return u;
+    }
+
+
+    // --- 1. State prediction over the input delay ---
+
+    /// @brief Predict the state at which a newly computed command starts to act.
+    ///        Commands take input_delay_sec to reach the drone, so the ones already sent (u_sent) will be
+    ///        applied first. Integrating the model over them gives the state the new command acts on.
+    /// @param x current state of the drone (copied, then integrated forward)
+    /// @param model contains the system dynamics and describes the drone input/output behaviour
+    /// @param u_sent inputs that were sent but are not applied to the drone yet, oldest first
+    /// @param dt [s] time each pending input is applied (command period, bf_params.dt)
+    /// @return the predicted state x_hat
+    StateVec estimate_state(StateVec x, const DroneModel& model, const std::deque<InputVec>& u_sent, double dt) {
+        // one RK4 step per pending input
+        for (const InputVec& u : u_sent) {
+            x = model.rk4Step(x, u, dt);
+        }
+        return x;
+    }
+
+
+    // --- 2a. Barrier function and CBF row of one half-plane ---
+
     /// @brief Barrier function h(x) for one half-plane: h >= 0 means safe, h < 0 means too close.
     ///
-    ///        Convention of HalfPlane (constraints.hpp): n faces the free side (away from the obstacle),
+    ///        Convention of HalfPlane (map_obstacles/half_plane.hpp): n faces the free side (away from the obstacle),
     ///        free side n·p + offset >= 0.
     ///
     ///        h = n·p + offset - r_safety - t_reaction * v_bar - v_bar^2 / (2 * a_max)
@@ -90,22 +152,6 @@ namespace {
         return n.dot(x.segment<3>(PX)) + constraint.offset - bf_params.r_safety - bf_params.t_reaction * v_bar -
            v_bar * v_bar / (2 * a_max);
     }
-
-    /// @brief Linear drag of the drone: c*vx in x, c*vy in y and 0 in z (z is handled by the
-    ///        vertical velocity loop).
-    /// @param v velocity vector of the current state
-    /// @param model_params contains the drag coefficient C
-    /// @return drag acceleration [m/s^2] that reduces the velocity in each direction
-    Eigen::Vector3d drag_term(const Eigen::Vector3d& v, const ModelParams& model_params) {
-        return {model_params.C * v.x(), model_params.C * v.y(), 0.0};
-    }
-
-    /// @brief One CBF row of a single half-plane, with its h.
-    struct PlaneRow {
-        Eigen::RowVector3d A;  ///< row in the world-frame acceleration a_W
-        double b;
-        double h;              ///< [m] barrier function of the plane, compute_h()
-    };
 
     /// @brief Linear row of the CBF condition h_dot >= -alpha * h for one half-plane, in the acceleration a.
     ///
@@ -132,6 +178,9 @@ namespace {
         const double gain = v_n <= 0.0 ? bf_params.t_reaction : bf_params.t_reaction + v_n / a_max;
         return {gain * n.transpose(), v_n + gain * n.dot(drag_term(v, model_params)) - bf_params.alpha * h, h};
     }
+
+
+    // --- 2b. Combining the planes of an obstacle: max_h or LSE ---
 
     /// @brief Row of an obstacle with h_obs = max_i h_i: the row of the active plane (largest h_i).
     ///        Switches between planes at the edges of the obstacle.
@@ -181,6 +230,9 @@ namespace {
         return {A_obs, d_obs - bf_params.alpha * h_obs, h_obs};
     }
 
+
+    // --- 2c. Debug output (FilterDebug) ---
+
     /// @brief Barrier of one obstacle for FilterDebug: active plane, weights and the planes moved out to h = 0.
     ///
     ///        h_i = n·p + offset - margin_i (compute_h), so at x_hat the boundary h_i = 0 of plane i is the same plane
@@ -226,6 +278,9 @@ namespace {
         }
         return barrier;
     }
+
+
+    // --- 2d. CBF rows of all obstacles ---
 
     /// @brief One linear row per obstacle of the CBF condition h_obs_dot >= -alpha * h_obs, in the acceleration a.
     ///
@@ -302,6 +357,9 @@ namespace {
                sy,  cy;
         rows.A.leftCols<2>() = (rows.A.leftCols<2>() * R_z).eval();
     }
+
+
+    // --- 3. Safety QP ---
 
     /// @brief Solve the safety QP for the acceleration closest to the reference.
     ///
@@ -382,82 +440,43 @@ namespace {
         return true;
     }
 
-    /// @brief Convert a (safe) body-frame acceleration into a command; inverse of to_acceleration().
-    ///          pitch = atan(a_fwd / g),  roll = -atan(a_lat / g)   (as in DroneModel::f)
-    ///          v_z   = vz_hat + az / tauz_inv   (first-order vertical velocity response, TAUZ_INV)
-    ///        The QP keeps |a_h| inside the tilt disc already; as a numerical safety net a longer a_h is scaled
-    ///        back onto the disc (keeps its direction, unlike clamping roll and pitch on their own).
-    ///        All outputs are clamped to the command limits.
-    /// @param x_hat predicted state (for the current vertical velocity)
-    /// @param a acceleration from the QP, body frame [a_fwd, a_lat, az]
-    /// @param bf_params command limits (max_tilt, max_v_z)
-    /// @param model_params drone model parameters (g, TAUZ_INV)
-    /// @return command with pitch, roll and vertical velocity set, all other entries 0
-    InputVec to_command(const StateVec& x_hat, const Eigen::Vector3d& a,
-                        const BarrierFunctionParams& bf_params, const ModelParams& model_params) {
-        const double g = model_params.g;
-
-        Eigen::Vector2d a_h = a.head<2>();  // [a_fwd, a_lat]
-        const double radius = tilt_disc_radius(bf_params, model_params);
-        if (a_h.norm() > radius) {
-            a_h *= radius / a_h.norm();
-        }
-
-        InputVec u = InputVec::Zero();
-        u(ekf_estimator::U_PITCH) = std::clamp(std::atan(a_h.x() / g), -bf_params.max_tilt, bf_params.max_tilt);
-        u(ekf_estimator::U_ROLL) = std::clamp(-std::atan(a_h.y() / g), -bf_params.max_tilt, bf_params.max_tilt);
-        u(ekf_estimator::U_VEL_Z) = std::clamp(x_hat(ekf_estimator::VZ) + a.z() / model_params.TAUZ_INV,
-                                            -bf_params.max_v_z, bf_params.max_v_z);
-        return u;
-    }
-
-    /// @brief Convert a command into the body-frame acceleration it produces; inverse of to_command().
-    ///          a_fwd = g * tan(pitch),  a_lat = -g * tan(roll)   (as in DroneModel::f)
-    ///          az = (v_z_cmd - vz_hat) * tauz_inv
-    /// @param x_hat predicted state (for the current vertical velocity)
-    /// @param u_ref reference command
-    /// @param model_params drone model parameters (g, TAUZ_INV)
-    /// @return reference acceleration a_ref [m/s^2], body frame
-    Eigen::Vector3d to_acceleration(const StateVec& x_hat, const InputVec& u_ref, const ModelParams& model_params) {
-        const double g = model_params.g;
-        return {g * std::tan(u_ref(ekf_estimator::U_PITCH)), -g * std::tan(u_ref(ekf_estimator::U_ROLL)),
-                (u_ref(ekf_estimator::U_VEL_Z) - x_hat(ekf_estimator::VZ)) * model_params.TAUZ_INV};
-    }
-
 }  // namespace
 
-    // Public entry point, documented in cbf_filter.hpp.
-    bool safety_filter(const StateVec& x, const std::vector<Obstacle>& obstacles, const std::deque<InputVec>& u_sent,
-                       const InputVec& u_ref, InputVec& u, const DroneModel& model, const BarrierFunctionParams& bf_params,
-                       double& slack, int& num_rows, FilterDebug* debug) {
+// Public entry point, documented in cbf_filter.hpp.
+bool safety_filter(const StateVec& x, const std::vector<Obstacle>& obstacles, const std::deque<InputVec>& u_sent,
+                    const InputVec& u_ref, InputVec& u, const DroneModel& model, const BarrierFunctionParams& bf_params,
+                    double& slack, int& num_rows, FilterDebug* debug) {
 
-        // 1. state at which the new command acts, 2. one CBF row per obstacle
-        const StateVec& x_hat = estimate_state(x, model, u_sent, bf_params.dt);
-        const double a_max = max_acceleration(bf_params, model.params());  // reachable in every direction, from max_tilt
-        if (debug) {
-            debug->p_hat = x_hat.segment<3>(PX);
-            debug->barriers.clear();
-        }
-        CbfRows rows = buildCbfRows(x_hat, obstacles, model.params(), bf_params, a_max, debug);  // in a_W
-        rotateRowsToBody(rows, x_hat(YAW));  // the QP solves for a_B, the frame of the tilt commands
-
-        num_rows = static_cast<int>(rows.b.size());
-
-        // input limits (body frame): the total tilt (polygon with inradius a_max, in solve_qp), and the v_z limit
-        // as an acceleration (az = (v_z_cmd - vz) * TAUZ_INV, with v_z_cmd in [-max_v_z, max_v_z])
-        const double tau_inv = model.params().TAUZ_INV;
-        const double az_min = (-bf_params.max_v_z - x_hat(VZ)) * tau_inv;
-        const double az_max = (bf_params.max_v_z - x_hat(VZ)) * tau_inv;
-
-        // 3. closest safe acceleration to the reference
-        Eigen::Vector3d a;
-        if (!solve_qp(to_acceleration(x_hat, u_ref, model.params()), az_min, az_max, a_max, rows, bf_params.rho, a,
-                      slack)) {
-            return false;  // u is left unchanged
-        }
-        // 4. back to a command
-        u = to_command(x_hat, a, bf_params, model.params());
-        return true;
+    // 1. state at which the new command acts 
+    const StateVec& x_hat = estimate_state(x, model, u_sent, bf_params.dt);
+    const double a_max = max_acceleration(bf_params, model.params());  // reachable in every direction, from max_tilt
+    if (debug) {
+        debug->p_hat = x_hat.segment<3>(PX);
+        debug->barriers.clear();
     }
+
+    // 2. one CBF row per obstacle
+    CbfRows rows = buildCbfRows(x_hat, obstacles, model.params(), bf_params, a_max, debug);  // in a_W
+    rotateRowsToBody(rows, x_hat(YAW));  // the QP solves for a_B, the frame of the tilt commands
+
+    num_rows = static_cast<int>(rows.b.size());
+
+    // input limits (body frame): the total tilt (polygon with inradius a_max, in solve_qp), and the v_z limit
+    // as an acceleration (az = (v_z_cmd - vz) * TAUZ_INV, with v_z_cmd in [-max_v_z, max_v_z])
+    const double tau_inv = model.params().TAUZ_INV;
+    const double az_min = (-bf_params.max_v_z - x_hat(VZ)) * tau_inv;
+    const double az_max = (bf_params.max_v_z - x_hat(VZ)) * tau_inv;
+
+    // 3. closest safe acceleration to the reference
+    // TODO: if (solve_qp == false)
+    Eigen::Vector3d a;
+    if (!solve_qp(to_acceleration(x_hat, u_ref, model.params()), az_min, az_max, a_max, rows, bf_params.rho, a,
+                    slack)) {
+        return false;
+    }
+    // 4. back to a command
+    u = to_command(x_hat, a, bf_params, model.params());
+    return true;
+}
 
 } // namespace cbf_safety_filter

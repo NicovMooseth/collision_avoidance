@@ -4,7 +4,7 @@
 #pragma once
 
 #include "map_obstacles/map_obstacles.hpp"
-#include "pcd_constraints/constraints.hpp"
+#include "map_obstacles/half_plane.hpp"
 
 #include <Eigen/Core>
 
@@ -14,8 +14,8 @@
 
 namespace clustering {
 
-/// The half-plane type of the workspace (pcd_constraints/constraints.hpp), not a copy of it.
-using pcd_constraints::HalfPlane;
+/// The half-plane type of the workspace (map_obstacles/half_plane.hpp), not a copy of it.
+using HalfPlane = map_obstacles::HalfPlane;
 
 /// Obstacles of the offline map (map_obstacles package), not copies of them.
 using map_obstacles::MapObstacle;
@@ -58,18 +58,19 @@ struct LidarObstacles {
     std::vector<LidarObstacle> lidar_obstacles;
 };
 
-/// Parameters of the clustering library, filled by the node from its ROS parameters.
+/// Parameters of the clustering library. No defaults here: the node fills every field from the ROS parameters
+/// (history.* in src/clustering_params.yaml, which holds the defaults).
 struct ClusteringParams {
-    double min_size = 0.1;             ///< fitAlignedBox: minimum side length of a box [m]
-    std::size_t num_measurements = 5;  ///< measurements kept per track [-]
-    std::size_t min_measurements = 3;  ///< measurements a track needs before its velocity is estimated [-]
-    double max_static_speed = 0.3;     ///< tracks slower than this count as static [m/s]
-    double max_association_distance = 0.5;  ///< a cluster further than this from every predicted track center
+    double min_size;             ///< fitAlignedBox: minimum side length of a box [m]
+    std::size_t num_measurements;  ///< measurements kept per track [-]
+    std::size_t min_measurements;  ///< measurements a track needs before its velocity is estimated [-]
+    double max_static_speed;     ///< tracks slower than this count as static [m/s]
+    double max_association_distance;  ///< a cluster further than this from every predicted track center
                                             ///< starts a new track [m]
-    std::size_t min_matches = 1;       ///< a track is confirmed once it was matched in this many scans [-]
-    double reorient_ratio = 0.2;       ///< updatePlanes: a track takes a new box orientation only if the footprint
+    std::size_t min_matches;       ///< a track is confirmed once it was matched in this many scans [-]
+    double reorient_ratio;       ///< updatePlanes: a track takes a new box orientation only if the footprint
                                        ///< with its kept axis is larger by more than this fraction [-]
-    VelocityMethod velocity_method = VelocityMethod::Faces;  ///< updateMotion
+    VelocityMethod velocity_method;  ///< updateMotion
 };
 
 /// @brief Is p inside the convex region of these half-planes (intersection of their obstacle sides)?

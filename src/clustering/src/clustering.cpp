@@ -16,7 +16,7 @@
 namespace clustering {
 
 // Is point p inside the convex region of the half-planes?
-// The region is the intersection of the obstacle sides of its half-planes (HalfPlane convention, constraints.hpp):
+// The region is the intersection of the obstacle sides of its half-planes (HalfPlane convention, half_plane.hpp):
 // normals point out of the obstacle towards free space, free side normal.dot(x) + offset >= 0.
 // eps [m] inflates the region: points up to eps outside it count as inside.
 bool insideObstacle(const std::vector<HalfPlane>& planes, const Eigen::Vector3d& p, const double eps) {

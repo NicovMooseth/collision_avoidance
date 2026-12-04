@@ -19,7 +19,7 @@
 
 #include "cbf_safety_filter/cbf_parameters.hpp"
 
-#include "pcd_constraints/constraints.hpp"
+#include "map_obstacles/half_plane.hpp"
 
 #include "cbf_safety_filter/cbf_filter.hpp"
 #include "cbf_safety_filter/ekf/drone_model.hpp"
@@ -30,10 +30,8 @@ class CbfNode : public rclcpp::Node {
         CbfNode();
 
     private:
-        /// @brief Filter the nominal command with the CBF and publish the safe command.
         void controllerCallback(const geometry_msgs::msg::TwistStamped& msg);
 
-        /// @brief Store the obstacles of the latest FLIC scan (tracked clusters).
         void trackedObstacleCallback(const collision_avoidance_msgs::msg::LidarObstacleArray& msg);
 
         void stateCallback(const nav_msgs::msg::Odometry& msg);
@@ -43,22 +41,31 @@ class CbfNode : public rclcpp::Node {
         cbf::Params params_;
 
         // SUBSCRIBERS
+        // reference input
         rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr input_sub_;
+        // state estimate
         rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr state_sub_;
+        // tracked obstacles from lidar
         rclcpp::Subscription<collision_avoidance_msgs::msg::LidarObstacleArray>::SharedPtr tracked_obstacle_sub_;
 
         // PUBLISHERS
+        // CBF optimal input
         rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr input_pub_;
+        // Active constraints (for visualization)
         rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr constraint_marker_pub_;
 
-        // obstacles in the filter's type (converted on arrival), all in the world / map frame
-        std::vector<cbf_safety_filter::Obstacle> map_obstacles_;        ///< of the offline map (path_map), loaded once
-        std::vector<cbf_safety_filter::Obstacle> tracked_obstacles_;      ///< of the FLIC clustering node, latest scan
-        std::optional<ekf_estimator::StateVec> state_;
-        std::string state_frame_;  ///< frame_id of the state estimate (world / map), used for the markers
+        // OBSTACLES
+        // loaded once from offline map (map_obstacles/maps)
+        std::vector<cbf_safety_filter::Obstacle> map_obstacles_;
+        // created from lidar scans
+        std::vector<cbf_safety_filter::Obstacle> tracked_obstacles_;
 
-        cbf_safety_filter::BarrierFunctionParams bf_params_;
+
+        std::optional<ekf_estimator::StateVec> state_;
+        std::string state_frame_;
+        cbf_safety_filter::BarrierFunctionParams bf_params_{};
         std::optional<ekf_estimator::DroneModel> model_;
+        
         /// Commands sent but not yet applied by the drone (send time, command), oldest first.
         std::deque<std::pair<rclcpp::Time, ekf_estimator::InputVec>> pending_;
 

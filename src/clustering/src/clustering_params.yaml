@@ -225,6 +225,13 @@ clustering:
       default_value: true
       description: "Split large, sparsely filled clusters (desks, shelves touching each other) into parts that are tracked separately, instead of one big, mostly empty box"
       read_only: true
+    method:
+      type: string
+      default_value: "split"
+      description: "How a cluster is split into boxes: 'split' (recursive minimum-volume split of its box, few boxes, one frame per cluster) or 'patches' (one box per patch_rows x patch_cols pixels of the range image, many small boxes, each upright with its own PCA orientation)"
+      read_only: true
+      validation:
+        one_of<>: [["split", "patches"]]
     max_fill_factor:
       type: double
       default_value: 0.1
@@ -249,35 +256,56 @@ clustering:
     ratio:
       type: double
       default_value: 0.6
-      description: "A box is cut in two only if the volume of the two parts is below this x its volume [-]"
+      description: "'split': a box is cut in two only if the volume of the two parts is below this x its volume [-]"
       read_only: true
       validation:
         bounds<>: [0.0, 1.0]
     slice:
       type: double
       default_value: 0.1
-      description: "Width of the slices the cut positions are chosen from [m]"
+      description: "'split': width of the slices the cut positions are chosen from [m]"
       read_only: true
       validation:
         gt<>: [0.0]
     max_boxes:
       type: int
       default_value: 10
-      description: "At most this many parts per cluster [-]"
+      description: "'split': at most this many parts per cluster [-]"
       read_only: true
       validation:
         gt_eq<>: [1]
     min_box_points:
       type: int
       default_value: 20
-      description: "Both parts of a cut need at least this many points [-]"
+      description: "'split': both parts of a cut need at least this many points [-]"
+      read_only: true
+      validation:
+        gt_eq<>: [1]
+    patch_rows:
+      type: int
+      default_value: 8
+      description: "'patches': rows (rings) per patch of the range image [-]"
+      read_only: true
+      validation:
+        gt_eq<>: [1]
+    patch_cols:
+      type: int
+      default_value: 8
+      description: "'patches': columns (azimuth bins) per patch of the range image [-]"
+      read_only: true
+      validation:
+        gt_eq<>: [1]
+    min_patch_points:
+      type: int
+      default_value: 1
+      description: "'patches': patches with fewer points are dropped [-]"
       read_only: true
       validation:
         gt_eq<>: [1]
     min_thickness:
       type: double
       default_value: 0.3
-      description: "Minimum side length of a split box (thinner boxes are widened to this around their middle) [m]"
+      description: "Minimum side length of a box, both methods (thinner boxes are widened to this around their middle) [m]"
       read_only: true
       validation:
         gt_eq<>: [0.0]
@@ -365,6 +393,13 @@ clustering:
       read_only: true
       validation:
         gt_eq<>: [0.0]
+    min_size:
+      type: double
+      default_value: 0.1
+      description: "Minimum side length of a tracked obstacle's box (fitAlignedBox); thinner sides (flat clusters, single points) are widened to this around their middle [m]"
+      read_only: true
+      validation:
+        gt<>: [0.0]
     tentative_missed_scans:
       type: int
       default_value: 1

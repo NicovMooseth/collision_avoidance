@@ -52,14 +52,16 @@ enum InputIdx : int {
 /// Drag, tilt servo and vertical-velocity filter follow
 /// legacy_controller/other/quadmodelODE.m; the first-order command lag
 /// (TAU_CMD, states uf_roll/uf_pitch) is the damped-spring-lag extension.
+/// No defaults here: the node fills every field from the ROS parameters (model.* in src/cbf_params.yaml,
+/// which holds the defaults).
 struct ModelParams {
-  double g = 9.81;         ///< gravity, m/s^2
-  double C = 0.26;          ///< horizontal drag coefficient, 1/s
-  double OMEGA_0 = 18.89;    ///< tilt-servo natural frequency, rad/s
-  double ETA = 0.921;       ///< tilt-servo damping coefficient (= 2*zeta), dimensionless
-  double TAUZ_INV = 2.0;   ///< inverse time constant of vertical velocity filter, 1/s
-  double TAU_CMD = 0.0800;    ///< time constant of the roll/pitch command lag, s
-  double INPUT_DELAY_SEC = 0.10;  ///< transport delay from command sent to drone reacting, s
+  double g;         ///< gravity, m/s^2
+  double C;          ///< horizontal drag coefficient, 1/s
+  double OMEGA_0;    ///< tilt-servo natural frequency, rad/s
+  double ETA;       ///< tilt-servo damping coefficient (= 2*zeta), dimensionless
+  double TAUZ_INV;   ///< inverse time constant of vertical velocity filter, 1/s
+  double TAU_CMD;    ///< time constant of the roll/pitch command lag, s
+  double INPUT_DELAY_SEC;  ///< transport delay from command sent to drone reacting, s
 };
 
 }  // namespace ekf_estimator
