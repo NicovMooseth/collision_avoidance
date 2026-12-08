@@ -7,6 +7,7 @@
 #include <utility>
 #include <set>
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <cstddef>
 #include <fstream>
@@ -114,6 +115,51 @@ std::vector<int> obstacleFeasibilityCheck(MapObstacles& map_obstacles, const dou
                                    }),
                     obstacles.end());
     return removed;
+}
+
+int addBevelPlanes(MapObstacle& obstacle, const double max_gap_deg, const double horizontal_tol_deg) {
+    if (max_gap_deg <= 0.0) {
+        return 0;
+    }
+    const double cos_tol = std::cos(horizontal_tol_deg * M_PI / 180.0);
+    std::vector<double> side_angles;  // direction of each side normal seen from above [rad]
+    for (const HalfPlane& hp : obstacle.planes) {
+        if (std::abs(hp.normal.z()) < cos_tol) {
+            side_angles.push_back(std::atan2(hp.normal.y(), hp.normal.x()));
+        }
+    }
+    if (side_angles.size() < 2) {
+        return 0;
+    }
+    const std::vector<Eigen::Vector3d> corners = polytopeMesh(obstacle.planes).vertices;
+    if (corners.empty()) {
+        return 0;
+    }
+
+    const double max_gap = max_gap_deg * M_PI / 180.0;
+    const double tol = M_PI / 180.0;  // a gap of exactly max_gap (box: 90 deg) is not split
+    std::sort(side_angles.begin(), side_angles.end());
+    std::vector<HalfPlane> added;
+    for (std::size_t i = 0; i < side_angles.size(); ++i) {
+        const double start = side_angles[i];
+        const double end = i + 1 < side_angles.size() ? side_angles[i + 1] : side_angles.front() + 2.0 * M_PI;
+        const double gap = end - start;
+        if (gap <= max_gap + tol) {
+            continue;
+        }
+        const int pieces = static_cast<int>(std::ceil(gap / max_gap));
+        for (int k = 1; k < pieces; ++k) {
+            const double angle = start + gap * k / pieces;
+            const Eigen::Vector3d u(std::cos(angle), std::sin(angle), 0.0);
+            double support = -std::numeric_limits<double>::infinity();  // max over the corners of u . corner
+            for (const Eigen::Vector3d& c : corners) {
+                support = std::max(support, u.dot(c));
+            }
+            added.push_back(HalfPlane{u, -support});  // free side u . p - support >= 0
+        }
+    }
+    obstacle.planes.insert(obstacle.planes.end(), added.begin(), added.end());
+    return static_cast<int>(added.size());
 }
 
 PolytopeMesh polytopeMesh(const std::vector<HalfPlane>& planes, const double eps) {

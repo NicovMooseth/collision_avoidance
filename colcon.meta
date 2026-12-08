@@ -3,7 +3,16 @@
     "bag_player": {
       "cmake-args": ["-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]
     },
-    "collision_avoidance": {
+    "cbf_safety_filter": {
+      "cmake-args": ["-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]
+    },
+    "clustering": {
+      "cmake-args": ["-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]
+    },
+    "map_obstacles": {
+      "cmake-args": ["-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]
+    },
+    "collision_avoidance_msgs": {
       "cmake-args": ["-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]
     }
   }

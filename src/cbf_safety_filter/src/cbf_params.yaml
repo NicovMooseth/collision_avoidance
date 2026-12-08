@@ -89,10 +89,25 @@ cbf:
     K_LSE:
       type: double
       default_value: 10.0
-      description: "Sharpness of the LSE smooth max (METHOD 'LSE'): h_obs is at most log(m)/K_LSE below max_i h_i (m planes) [1/m]"
+      description: "Sharpness of the LSE smooth max (METHOD 'LSE'): h_obs is at most log(n)/K_LSE below max_i h_i (n planes used, see LSE_MAX_PLANES) [1/m]"
       read_only: true
       validation:
         gt<>: [0.0]
+    LSE_MAX_PLANES:
+      type: int
+      default_value: 3
+      description: "LSE (METHOD 'LSE'): smooth max over the n planes of an obstacle with the largest h only, n = min(LSE_MAX_PLANES, planes of the obstacle). The shift log(n)/K_LSE then stays small and does not grow with the number of planes (3: 0.11 m at K_LSE 10). 3 covers a corner of a box, 2 an edge. <= 0: all planes [-]"
+      read_only: true
+    MAP_BEVEL_MAX_GAP_DEG:
+      type: double
+      default_value: 90.0
+      description: "Map obstacles get redundant side planes (map_obstacles::addBevelPlanes, shape unchanged) wherever two neighbouring side normals are more than this apart, seen from above. Without them, the plane distance max_i(n_i p + b_i) that h uses is far too small next to sharp edges (e.g. 0.5 m at 3 m beyond the tip of a narrow obstacle). 90: boxes stay unchanged, only sharper edges get planes. <= 0: off [deg]"
+      read_only: true
+    OBSTACLE_RANGE:
+      type: double
+      default_value: 3.0
+      description: "Only obstacles with h_obs <= OBSTACLE_RANGE get a CBF row (fewer QP constraints). h_obs = distance minus R_SAFETY minus the braking distance at the current approach speed, so the range grows with the speed. Must be clearly larger than the decrease of h_obs within one command period. < 0: all obstacles [m]"
+      read_only: true
 
   optimization:
     RHO:
@@ -167,5 +182,10 @@ cbf:
       read_only: true
       validation:
         not_empty<>: null
-    
 
+  collision_check:
+    IGNORE_MAP_IDS:
+      type: int_array
+      default_value: [-1]
+      description: "Map obstacles (obstacle column of the map CSV) without 'Unsafe region' (h < 0) messages, e.g. floor and ceiling. COLLISION messages (inside an obstacle) are still printed for them, and the filter still uses them. -1 = none"
+      read_only: true

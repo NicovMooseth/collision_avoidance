@@ -14,20 +14,23 @@ cbf_node:
         constraint_marker: "constraint_marker"
 
     barrier_function:
-      R_SAFETY: 1.0
+      R_SAFETY: 0.5
       T_REACTION: 0.4
       ALPHA: 1.0
       MAX_TILT: 0.2618 # 15 deg
       MAX_V_Z: 6.0
       DT: 0.0667   # 15 Hz
       METHOD: "LSE"   # "LSE" or "max_h"
-      K_LSE: 10.0       # [1/m], only for LSE: at most log(6)/10 = 0.18 m conservative for a box
+      K_LSE: 10.0       # [1/m], only for LSE: at most log(n)/10 conservative (n planes used: LSE_MAX_PLANES)
+      LSE_MAX_PLANES: 3   # LSE over the 3 planes with the largest h only: shift log(3)/K_LSE = 0.11 m; <= 0: all planes
+      MAP_BEVEL_MAX_GAP_DEG: 90.0   # [deg] redundant side planes for map obstacles with sharper edges (h too small beyond tips); <= 0: off
+      OBSTACLE_RANGE: 5.0   # [m] only obstacles with h_obs <= this enter the QP (h_obs: distance - R_SAFETY - braking distance); < 0: all
 
     optimization:
       RHO: 1000.0
 
     visualization:
-      MARKER_H_MAX: 1.0   # [m] only draw the CBF boundary of obstacles with h_obs below this
+      MARKER_H_MAX: 2.5   # [m] only draw the CBF boundary of obstacles with h_obs below this
       MARKER_DISTANCE: 0.2  # [m] marker distance to its obstacle at rest (+ velocity margin); < 0: true boundary
 
     model:
@@ -39,4 +42,5 @@ cbf_node:
       TAU_CMD: 0.08
       INPUT_DELAY_SEC: 0.10
 
-    # map.path: in map_obstacles/config/map.yaml (shared with the clustering nodes)
+    collision_check:
+      IGNORE_MAP_IDS: [0, 1, 2]   # map obstacles without 'Unsafe region' messages (COLLISION still printed): 0 floor, 1 and 2 ceiling

@@ -89,6 +89,21 @@ warning listing their IDs. An obstacle is closed if it has
 Only the directions of the normals are checked, not whether the planes enclose a non-empty region. A single half-plane
 (e.g. a virtual wall) is not closed and is dropped.
 
+## Bevel planes
+
+The barrier function of the CBF uses the plane distance $\max_i (n_i^\top p + b_i)$ of an obstacle. It is exact inside
+and in front of a face, but too small beyond an edge, and far too small beyond a sharp one: next to the tip of a narrow
+obstacle whose two long sides are 12° apart, it grows by only about 0.2 m per metre, so a drone 3 m beyond the tip looks
+0.5 m away (office map, obstacle 135).
+
+`addBevelPlanes(obstacle, max_gap_deg)` adds redundant side planes that do not change the shape. Seen from above, the
+side normals are sorted by direction; every gap between neighbouring directions larger than `max_gap_deg` (+1°, so a
+box with 90° stays unchanged at 90°) is split evenly by new horizontal normals $u$, each a supporting plane with offset
+$-\max_{\text{corners}} u^\top c$ (it touches the obstacle in an edge). In the gap's direction the plane distance is
+then at least $\cos(\text{max\_gap\_deg}/2)$ × the true horizontal distance. `cbf_node` applies it to every map
+obstacle (`barrier_function.MAP_BEVEL_MAX_GAP_DEG`, 90°: 133 planes on 92 of the 246 office obstacles). Edges between
+the top or bottom and a side are not bevelled.
+
 ## Usage
 
 ```cmake
@@ -116,6 +131,8 @@ for (const map_obstacles::MapObstacle& obs : map.map_obstacle) {
 |---|---|
 | `loadMapObstacles(path, horizontal_tol_deg = 5)` | read the CSV, normalise the planes, drop obstacles that are not closed; throws `std::runtime_error` on a missing file, a wrong header or an invalid row |
 | `isClosedObstacle(obstacle, horizontal_tol_deg = 5)` | closed-shape check (see above) |
+| `addBevelPlanes(obstacle, max_gap_deg, horizontal_tol_deg = 5)` | add redundant side planes at sharp vertical edges (see above), returns the number added |
+| `polytopeMesh(planes, eps = 1e-6)` | corners, faces and edges of a convex obstacle |
 | `obstacleFeasibilityCheck(map, horizontal_tol_deg = 5)` | remove the obstacles that are not closed, returns their IDs |
 
 The `HalfPlane` type (`map_obstacles::HalfPlane`, `include/map_obstacles/half_plane.hpp`) is the one half-plane type of

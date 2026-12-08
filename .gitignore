@@ -14,3 +14,5 @@ src/node_example/
 # local test recordings (ros2 bag folders), not for GitHub
 wall_test*/
 RECORDINGS/
+# local plots (analysis output), not for GitHub
+PLOTS/

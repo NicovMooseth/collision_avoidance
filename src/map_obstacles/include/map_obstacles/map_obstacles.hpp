@@ -66,6 +66,25 @@ struct PolytopeMesh {
 /// @param eps [m] tolerance for "on the plane" / "inside"
 PolytopeMesh polytopeMesh(const std::vector<HalfPlane>& planes, double eps = 1e-6);
 
+/// @brief Add redundant side planes ("bevel planes") to a convex obstacle, so that the plane distance
+///        max_i (n_i . p + offset_i) is closer to the true distance next to sharp vertical edges. The shape of the
+///        obstacle does not change: every new plane is a supporting plane (it touches the obstacle in an edge or a
+///        corner).
+///
+///        Beyond a sharp edge the plane distance is far too small: next to the tip of a narrow wedge whose sides are
+///        12 deg apart it grows only by about 0.2 m per metre, so a drone 3 m away looks 0.5 m away. Seen from above,
+///        the side normals (sloped ones included, top and bottom excluded) are sorted by direction; every gap between
+///        neighbouring directions larger than max_gap_deg (+ 1 deg tolerance, so a box with 90 deg is unchanged at
+///        90) is split evenly by ceil(gap / max_gap_deg) - 1 new horizontal normals u, each with the offset of a
+///        supporting plane, -max over the corners of u . corner (corners from polytopeMesh). In the gap's direction
+///        the plane distance is then at least cos(max_gap_deg / 2) x the true horizontal distance.
+///        More planes per obstacle: for the LSE barrier of the CBF the shift log(m) / k grows a little.
+/// @param[in,out] obstacle closed obstacle (isClosedObstacle); obstacles without corners are left unchanged
+/// @param max_gap_deg [deg] largest allowed gap between neighbouring side normals, > 0
+/// @param horizontal_tol_deg [deg] normals within this of +-z are top / bottom planes (not sides)
+/// @return number of planes added
+int addBevelPlanes(MapObstacle& obstacle, double max_gap_deg, double horizontal_tol_deg = 5.0);
+
 /// @brief Remove the obstacles that are not closed (isClosedObstacle) from map_obstacles (in place).
 /// @return IDs of the removed obstacles, in their original order
 std::vector<int> obstacleFeasibilityCheck(MapObstacles& map_obstacles, double horizontal_tol_deg = 5.0);

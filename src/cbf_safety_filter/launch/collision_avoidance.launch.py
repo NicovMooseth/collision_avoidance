@@ -7,18 +7,19 @@ from launch_ros.substitutions import FindPackageShare
 
 
 def generate_launch_description() -> LaunchDescription:
-  use_sim_time = ParameterValue(LaunchConfiguration("use_sim_time"), value_type=bool)
+    use_sim_time = ParameterValue(LaunchConfiguration("use_sim_time"), value_type=bool)
 
-  def config(package, name):
-      return PathJoinSubstitution([FindPackageShare(package), "config", LaunchConfiguration(name)])
+    def config(package, name):
+        return PathJoinSubstitution([FindPackageShare(package), "config", LaunchConfiguration(name)])
 
-  return LaunchDescription([
-      DeclareLaunchArgument("use_sim_time", default_value="true",
-                            description="Follow /clock (bag played with --clock)."),
-      DeclareLaunchArgument("cbf_config", default_value="cbf.yaml"),
-      DeclareLaunchArgument("map_config", default_value="map.yaml",
-                            description="Offline map of all nodes, in share/map_obstacles/config."),
+    return LaunchDescription([
+        DeclareLaunchArgument("use_sim_time", default_value="true"),
+        DeclareLaunchArgument("cbf_config", default_value="cbf.yaml"),
+        DeclareLaunchArgument("map_config", default_value="map.yaml"),
+        DeclareLaunchArgument("clustering_config", default_value="flic_clustering.yaml"),
 
-      Node(package="cbf_safety_filter", executable="cbf_app", output="screen",
-            parameters=[config("map_obstacles", "map_config"), config("cbf_safety_filter", "cbf_config"), {"use_sim_time": use_sim_time}]),
-  ])
+        Node(package="cbf_safety_filter", executable="cbf_app", output="screen",
+             parameters=[config("map_obstacles", "map_config"), config("cbf_safety_filter", "cbf_config"), {"use_sim_time": use_sim_time}]),
+        Node(package="clustering", executable="flic_clustering_app", output="screen",
+             parameters=[config("map_obstacles", "map_config"), config("clustering", "clustering_config"), {"use_sim_time": use_sim_time}])
+    ])

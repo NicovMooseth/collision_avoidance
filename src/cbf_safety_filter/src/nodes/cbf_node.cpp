@@ -146,6 +146,8 @@ cbf_safety_filter::BarrierFunctionParams toBarrierFunctionParams(const cbf::Para
     bf.method     = p.barrier_function.METHOD == "LSE" ? cbf_safety_filter::BarrierMethod::LSE
                                                        : cbf_safety_filter::BarrierMethod::MaxH;  // validated: max_h or LSE
     bf.k_lse      = p.barrier_function.K_LSE;
+    bf.lse_max_planes = static_cast<int>(p.barrier_function.LSE_MAX_PLANES);
+    bf.obstacle_range = p.barrier_function.OBSTACLE_RANGE;
     return bf;
 }
 
@@ -182,7 +184,7 @@ constexpr bool kShowBarrierText = false;
 ///        Only obstacles with h_obs < h_max are drawn (the relevant ones). Obstacles whose boundary is not closed
 ///        (e.g. a single half-plane) are skipped.
 ///
-///        marker_distance >= 0: the fixed part of the margin (r_safety, and log(m)/k for LSE) is replaced by
+///        marker_distance >= 0: the fixed part of the margin (r_safety, and log(n)/k for LSE, n planes used) is replaced by
 ///        marker_distance, so at rest each marker sits marker_distance outside its obstacle and it is clear which
 ///        obstacle it belongs to. The velocity part of the margin is kept: the marker still grows towards the faces
 ///        the drone approaches. This is NOT the true boundary. marker_distance < 0: the true boundary h = 0.
@@ -287,6 +289,35 @@ visualization_msgs::msg::MarkerArray toBarrierMarkers(const std_msgs::msg::Heade
     return markers;
 }
 
+/// @brief Closest obstacle to a position, for the collision check of the node.
+struct ClosestObstacle {
+    std::size_t index = 0;                                         ///< index into the obstacles
+    double distance = std::numeric_limits<double>::infinity();     ///< [m] signed distance, < 0 inside
+};
+
+/// @brief Obstacle with the smallest signed distance to p. The signed distance to a convex obstacle is approximated by
+///        max_i (n_i·p + offset_i) over its planes: exact inside (< 0, penetration depth) and in front of a face; next to
+///        an edge or corner it is below the true distance (conservative). Obstacles without planes or with ignore[o]
+///        are skipped.
+/// @return distance = +inf if there is no obstacle with planes
+ClosestObstacle closestObstacle(const std::vector<cbf_safety_filter::Obstacle>& obstacles, const Eigen::Vector3d& p,
+                                const std::vector<bool>& ignore) {
+    ClosestObstacle closest;
+    for (std::size_t o = 0; o < obstacles.size(); ++o) {
+        if (ignore[o] || obstacles[o].planes.empty()) {
+            continue;
+        }
+        double d = -std::numeric_limits<double>::infinity();
+        for (const auto& plane : obstacles[o].planes) {
+            d = std::max(d, plane.normal.dot(p) + plane.offset);
+        }
+        if (d < closest.distance) {
+            closest = {o, d};
+        }
+    }
+    return closest;
+}
+
 }  // namespace
 
 CbfNode::CbfNode() : Node("cbf_node") {
@@ -301,11 +332,17 @@ CbfNode::CbfNode() : Node("cbf_node") {
 
     // --- MAP LOADING ---
     const std::string map_path = resolveMapPath(params_.map.path);
-    for (const auto& obs : map_obstacles::loadMapObstacles(map_path).map_obstacle) {
-        
+    // bevel planes: redundant side planes at sharp edges, so that h (plane distance) is not far too small there
+    int bevel_planes = 0;
+    int bevel_obstacles = 0;
+    for (auto obs : map_obstacles::loadMapObstacles(map_path).map_obstacle) {
+        const int added = map_obstacles::addBevelPlanes(obs, params_.barrier_function.MAP_BEVEL_MAX_GAP_DEG);
+        bevel_planes += added;
+        bevel_obstacles += added > 0 ? 1 : 0;
         map_obstacles_.push_back(toFilterObstacle(obs));
     }
-    RCLCPP_INFO(get_logger(), "loaded %zu map obstacles from %s", map_obstacles_.size(), map_path.c_str());
+    RCLCPP_INFO(get_logger(), "loaded %zu map obstacles from %s (%d bevel planes added to %d obstacles)",
+                map_obstacles_.size(), map_path.c_str(), bevel_planes, bevel_obstacles);
 
     // --- SUBSCRIBERS ---
     input_sub_ = create_subscription<geometry_msgs::msg::TwistStamped>(
@@ -361,6 +398,47 @@ void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
     obstacles.reserve(map_obstacles_.size() + tracked_obstacles_.size());
     obstacles.insert(obstacles.end(), map_obstacles_.begin(), map_obstacles_.end());
     obstacles.insert(obstacles.end(), tracked_obstacles_.begin(), tracked_obstacles_.end());
+
+    // collision check at the current (estimated) state: inside an obstacle (ERROR), or in its unsafe region h < 0
+    // (unsafe region: map obstacles in collision_check.IGNORE_MAP_IDS are skipped)
+    // (WARN, h as in the filter: distance minus R_SAFETY, reaction and braking distance, METHOD)
+    {
+        const Eigen::Vector3d p = state_->segment<3>(ekf_estimator::PX);
+        // unsafe region only: map obstacles in collision_check.IGNORE_MAP_IDS (floor, ceiling) are skipped; the map
+        // comes first. Collisions are reported for every obstacle.
+        std::vector<bool> ignore(obstacles.size(), false);
+        const auto& ignore_ids = params_.collision_check.IGNORE_MAP_IDS;
+        for (std::size_t o = 0; o < map_obstacles_.size(); ++o) {
+            ignore[o] = std::find(ignore_ids.begin(), ignore_ids.end(), obstacles[o].id) != ignore_ids.end();
+        }
+        const ClosestObstacle closest = closestObstacle(obstacles, p, std::vector<bool>(obstacles.size(), false));
+        if (closest.distance < 0.0) {
+            RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 1000,
+                                  "COLLISION: drone inside %s obstacle %d (%.2f m deep) at (%.2f, %.2f, %.2f)",
+                                  closest.index < map_obstacles_.size() ? "map" : "LiDAR", obstacles[closest.index].id,
+                                  -closest.distance, p.x(), p.y(), p.z());
+        } else {
+            // obstacle with the smallest h
+            double h_min = std::numeric_limits<double>::infinity();
+            std::size_t worst = 0;
+            for (std::size_t o = 0; o < obstacles.size(); ++o) {
+                if (ignore[o]) {
+                    continue;
+                }
+                const double h = cbf_safety_filter::barrierValue(*state_, obstacles[o], bf_params_, model_->params());
+                if (h < h_min) {
+                    h_min = h;
+                    worst = o;
+                }
+            }
+            if (h_min < 0.0) {
+                RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
+                                     "Unsafe region: h = %.2f m for %s obstacle %d at (%.2f, %.2f, %.2f), speed %.2f m/s",
+                                     h_min, worst < map_obstacles_.size() ? "map" : "LiDAR", obstacles[worst].id, p.x(),
+                                     p.y(), p.z(), state_->segment<3>(ekf_estimator::VX).norm());
+            }
+        }
+    }
 
     // initialize optimization variables
     ekf_estimator::InputVec u = u_ref;

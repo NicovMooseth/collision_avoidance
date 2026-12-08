@@ -34,7 +34,10 @@ namespace cbf_safety_filter {
         double dt;          ///< [s]     command period: each sent input is applied for dt in the state prediction
         double rho;         ///< [-]     QP weight of the slacks s_i (larger = constraints are relaxed less)
         BarrierMethod method;  ///< how the planes of an obstacle are combined into h_obs
-        double k_lse;  ///< [1/m]   sharpness of the LSE smooth max; at most log(m)/k below max_i h_i
+        double k_lse;  ///< [1/m]   sharpness of the LSE smooth max; at most log(n)/k below max_i h_i (n planes used)
+        int lse_max_planes = 3;  ///< [-] LSE over the planes with the largest h_i only, at most this many (n);
+                                 ///<     <= 0: all planes of the obstacle
+        double obstacle_range;  ///< [m]  only obstacles with h_obs <= obstacle_range get a CBF row; < 0: all obstacles
     };
 
     /// @brief Used to track when obstacles arrive / disappear
@@ -70,7 +73,7 @@ namespace cbf_safety_filter {
         std::size_t active = 0;           ///< plane with the largest h_i
         std::vector<double> weights;      ///< weight of each plane in the CBF row: max_h one-hot, LSE softmax
         std::vector<HalfPlane> boundary;  ///< obstacle planes moved out to the CBF boundary at x_hat (world frame):
-                                          ///< plane i by its margin h_i = 0, for LSE additionally by log(m)/k
+                                          ///< plane i by its margin h_i = 0, for LSE additionally by log(n)/k (n planes used)
         std::vector<double> velocity_margin;  ///< [m] velocity part of the margin of each plane:
                                               ///< t_reaction v_bar + v_bar^2 / (2 a_max), 0 at rest or moving away
     };
@@ -100,5 +103,16 @@ namespace cbf_safety_filter {
     bool safety_filter(const StateVec& x, const std::vector<Obstacle>& obstacles, const std::deque<InputVec>& u_sent,
                        const InputVec& u_ref, InputVec& u, const DroneModel& model, const BarrierFunctionParams& bf_params,
                        double& slack, int& num_rows, FilterDebug* debug = nullptr);
+
+    /// @brief Barrier function h_obs of one obstacle at state x, as in the filter: h_i of each plane (distance minus
+    ///        r_safety, reaction and braking distance) combined by bf_params.method (max_h or LSE).
+    ///        h_obs < 0: the drone is in the unsafe region of the obstacle.
+    /// @param x            drone state (e.g. the current estimate)
+    /// @param obstacle     convex obstacle, world frame
+    /// @param bf_params    barrier function parameters (r_safety, t_reaction, max_tilt, method, k_lse)
+    /// @param model_params drone model parameters (g, for the maximum deceleration)
+    /// @return h_obs [m]; +inf if the obstacle has no planes
+    double barrierValue(const StateVec& x, const Obstacle& obstacle, const BarrierFunctionParams& bf_params,
+                        const ModelParams& model_params);
 
 } // namespace cbf_safety_filter
