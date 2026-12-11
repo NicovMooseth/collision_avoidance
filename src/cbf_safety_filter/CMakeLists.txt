@@ -30,6 +30,7 @@ find_package(map_obstacles REQUIRED)  # HalfPlane (core), MapObstacle and loadMa
 # ---- Algorithm library: plain C++, no ROS ----
 add_library(${PROJECT_NAME}_core
   src/cbf_filter.cpp
+  src/collision_checking.cpp
   src/ekf/drone_model.cpp
 )
 target_include_directories(${PROJECT_NAME}_core PUBLIC include)

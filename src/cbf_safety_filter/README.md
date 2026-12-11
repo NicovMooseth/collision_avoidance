@@ -158,10 +158,34 @@ with $\tau_z^{-1}$ = `TAUZ_INV` (first-order vertical velocity response) and $v_
 
 ## State prediction
 
-Commands take `INPUT_DELAY_SEC` to reach the drone, so the command computed now acts on a future state. The node keeps
-the commands it sent during the last `INPUT_DELAY_SEC` (`pending_`, oldest first). Before each solve, the current
-state estimate is integrated over them with the full drone model, one `DroneModel::rk4Step()` of length `DT` per
-pending command; the barrier functions are evaluated on this predicted state $\hat x$.
+Commands take `INPUT_DELAY_SEC` to reach the drone, so the command computed now acts on the state at
+now + `INPUT_DELAY_SEC`. The node keeps the commands it sent (`pending_`, send time and command, oldest first): the
+newest one sent before now − `INPUT_DELAY_SEC` (the drone applies it right now) and all sent after. Before each solve,
+`estimate_state()` integrates the current state estimate over `INPUT_DELAY_SEC` with the full drone model: each command
+acts from its send time + `INPUT_DELAY_SEC` until the next one starts (`TimedInput`), piecewise constant, in RK4 steps
+of at most 0.02 s. This uses the real command timing, so it does not depend on the command rate (the office bag:
+about 24 Hz, 1–3 commands within the delay). The barrier functions are evaluated on this predicted state $\hat x$.
+
+Before 2026-12-08, each pending command was applied for `DT` (0.0667 s) and the command applied right now was ignored,
+so $\hat x$ was 0.07–0.2 s ahead instead of 0.1 s. Office bag, position error of $\hat x$ at the time the new command
+acts: median 1.4 cm → 0.8 cm, 90 % 3.0 cm → 1.7 cm.
+
+### Collision prediction (in progress)
+
+`cbf_safety_filter::predictStates()` (`collision_checking.hpp`, core library) predicts the future states by constant
+velocity extrapolation: it starts from $\hat x$ (`estimate_state()`, as above, at now + `INPUT_DELAY_SEC`) and moves the
+position with the velocity of $\hat x$, $p_j = \hat p + \hat v\, j\, \mathrm{DT}$, for `N_PREDICT` steps (the other
+states stay those of $\hat x$). Office bag, predicted vs. recorded position (`PLOTS/scripts/pred_test.cpp`), compared
+with the earlier constant input extrapolation (nominal command held, drone model):
+
+| Horizon after $\hat x$ | Constant velocity: median / 90 % | Constant input: median / 90 % |
+|---|---|---|
+| 0.5 s | 0.04 / 0.08 m | 0.04 / 0.07 m |
+| 1.0 s (`N_PREDICT` 15) | 0.08 / 0.18 m | 0.07 / 0.14 m |
+| 2.0 s | 0.18 / 0.53 m | 0.22 / 0.49 m |
+| 3.0 s | 0.31 / 1.00 m | 0.48 / 1.11 m |
+
+The collision check on these states is not implemented yet.
 
 ## Interfaces
 
@@ -214,8 +238,9 @@ All subscriptions use the sensor-data QoS (best effort).
 
 ### Terminal output (collision check)
 
-At every filter step the node checks the current estimated state (not the predicted one) against all obstacles,
-throttled to one message per second:
+At every filter step the node calls `cbf_safety_filter::collisionCheck()` (`collision_checking.hpp`) on the current
+estimated state and on the predicted states (`predictStates()`: constant velocity, `N_PREDICT` steps of `DT` after the
+input delay), against all obstacles. Each message is throttled to one per second. For the current state:
 
 - **Collision** (`ERROR`): the drone is inside an obstacle, signed distance $d = \max_i (n_i^\top p + b_i) < 0$:
   `COLLISION: drone inside <map|LiDAR> obstacle <id> (<depth> m deep) at (x, y, z)`
@@ -225,6 +250,16 @@ throttled to one message per second:
   With `LSE` this also includes the $\log(n)/k$ shift, so at rest the warning starts up to $\log(n)/k$ (0.11 m with
   $n = 3$) before `R_SAFETY`.
 
+For the predicted states, if not already found for the current state (moving LiDAR obstacles are moved to the time
+of the state; for the current state h uses the planes as stored, as the filter does):
+
+- **Predicted collision** (`WARN`): `Predicted COLLISION in <t> s: <map|LiDAR> obstacle <id>, at (x, y, z), speed <|v|> m/s`
+- **Predicted unsafe region** (`WARN`): `Predicted unsafe region in <t> s: h = <h> m for <map|LiDAR> obstacle <id>, ...`
+
+(x, y, z) and the speed are those of the current state; t is the time from now. The current state is tested exactly
+as before the prediction was added, so every earlier message is still printed. Cost: about 0.85 ms per command
+(office bag, about 265 obstacles, `PLOTS/scripts/cc_bench.cpp`).
+
 The id is the obstacle column of the map CSV or the track ID.
 
 Map obstacles listed in `collision_check.IGNORE_MAP_IDS` (in `cbf.yaml`: 0 = floor, 1 and 2 = ceiling) get no
@@ -232,7 +267,7 @@ Map obstacles listed in `collision_check.IGNORE_MAP_IDS` (in `cbf.yaml`: 0 = flo
 
 ## Parameters
 
-Values in `config/cbf.yaml` (loaded by the launch file), schema with defaults and validation in `src/cbf_params.yaml`
+Values in `config/cbf.yaml` and `config/collision_checking.yaml` (both loaded by the launch file), schema with defaults and validation in `src/cbf_params.yaml`
 (generate_parameter_library). All parameters are read once at startup.
 
 | Parameter | Default | `cbf.yaml` | Unit | Meaning |
@@ -242,7 +277,7 @@ Values in `config/cbf.yaml` (loaded by the launch file), schema with defaults an
 | `barrier_function.ALPHA` | 1.0 | 1.0 | 1/s | CBF gain $\alpha$ |
 | `barrier_function.MAX_TILT` | 0.4363 | 0.2618 | rad | total tilt limit $\theta_{max}$ (roll and pitch combined), gives $a_{max}$ |
 | `barrier_function.MAX_V_Z` | 6.0 | 6.0 | m/s | vertical velocity limit $v_{z,max}$ |
-| `barrier_function.DT` | 0.0667 | 0.0667 | s | command period (15 Hz): length of each prediction step |
+| `barrier_function.DT` | 0.0667 | 0.0667 | s | step of the collision prediction (`collision_prediction.N_PREDICT`); the prediction over the input delay uses the real command times |
 | `barrier_function.METHOD` | `max_h` | `LSE` | – | how the planes of an obstacle are combined: `max_h` (active plane) or `LSE` (smooth max) |
 | `barrier_function.K_LSE` | 10.0 | 10.0 | 1/m | sharpness $k$ of the LSE; at most $\log(n)/k$ conservative |
 | `barrier_function.LSE_MAX_PLANES` | 3 | 3 | – | LSE over the $n$ planes with the largest $h_i$ only ($n$ = min(this, planes)); $\le 0$: all planes |
@@ -259,6 +294,7 @@ Values in `config/cbf.yaml` (loaded by the launch file), schema with defaults an
 | `model.TAU_CMD` | 0.08 | 0.08 | s | time constant of the roll / pitch command lag |
 | `model.INPUT_DELAY_SEC` | 0.10 | 0.10 | s | delay from sending a command to the drone reacting |
 | `collision_check.IGNORE_MAP_IDS` | `[-1]` | `[0, 1, 2]` | – | map obstacles without `Unsafe region` messages (floor, ceiling); `COLLISION` is still printed; -1 = none |
+| `collision_prediction.N_PREDICT` | `15` | `15` (`collision_checking.yaml`) | – | prediction steps of the collision check; horizon = `N_PREDICT` × `DT` |
 | `map.path` | – | – | – | offline map CSV, set in `map_obstacles/config/map.yaml` (shared with `flic_clustering_node`) |
 
 ## Usage
@@ -275,8 +311,8 @@ Run the filter with the launch file (`cbf_node`; `flic_clustering_node` is start
 
 ```bash
 ros2 launch cbf_safety_filter collision_avoidance.launch.py
-# arguments: use_sim_time (default true), cbf_config (default cbf.yaml), map_config (default map.yaml, in
-# share/map_obstacles/config)
+# arguments: use_sim_time (default true), cbf_config (default cbf.yaml), collision_config (default
+# collision_checking.yaml), map_config (default map.yaml, in share/map_obstacles/config)
 ```
 
 Run only the filter:
@@ -284,7 +320,8 @@ Run only the filter:
 ```bash
 ros2 run cbf_safety_filter cbf_app --ros-args \
   --params-file $(ros2 pkg prefix map_obstacles)/share/map_obstacles/config/map.yaml \
-  --params-file $(ros2 pkg prefix cbf_safety_filter)/share/cbf_safety_filter/config/cbf.yaml
+  --params-file $(ros2 pkg prefix cbf_safety_filter)/share/cbf_safety_filter/config/cbf.yaml \
+  --params-file $(ros2 pkg prefix cbf_safety_filter)/share/cbf_safety_filter/config/collision_checking.yaml
 ```
 
 In RViz, show `constraint_marker` as MarkerArray to see the CBF boundaries of the obstacles in the QP.

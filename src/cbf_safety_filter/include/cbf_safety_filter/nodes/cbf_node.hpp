@@ -22,8 +22,10 @@
 #include "map_obstacles/half_plane.hpp"
 
 #include "cbf_safety_filter/cbf_filter.hpp"
+#include "cbf_safety_filter/collision_checking.hpp"
 #include "cbf_safety_filter/ekf/drone_model.hpp"
 #include "cbf_safety_filter/ekf/types.hpp"
+#include "cbf_safety_filter/collision_checking.hpp"
 
 class CbfNode : public rclcpp::Node {
     public: 
@@ -65,8 +67,10 @@ class CbfNode : public rclcpp::Node {
         std::string state_frame_;
         cbf_safety_filter::BarrierFunctionParams bf_params_{};
         std::optional<ekf_estimator::DroneModel> model_;
+        cbf_safety_filter::PredictionParams prediction_params_{};  ///< collision prediction (collision_checking.hpp)
         
-        /// Commands sent but not yet applied by the drone (send time, command), oldest first.
+        /// Commands sent (send time, command), oldest first: the one the drone applies now and the ones not applied
+        /// yet (sent during the last INPUT_DELAY_SEC).
         std::deque<std::pair<rclcpp::Time, ekf_estimator::InputVec>> pending_;
 
 };

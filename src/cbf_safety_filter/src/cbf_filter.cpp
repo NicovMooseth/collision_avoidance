@@ -106,24 +106,32 @@ namespace {
     }
 
 
+}  // namespace
+
     // --- 1. State prediction over the input delay ---
 
-    /// @brief Predict the state at which a newly computed command starts to act.
-    ///        Commands take input_delay_sec to reach the drone, so the ones already sent (u_sent) will be
-    ///        applied first. Integrating the model over them gives the state the new command acts on.
-    /// @param x current state of the drone (copied, then integrated forward)
-    /// @param model contains the system dynamics and describes the drone input/output behaviour
-    /// @param u_sent inputs that were sent but are not applied to the drone yet, oldest first
-    /// @param dt [s] time each pending input is applied (command period, bf_params.dt)
-    /// @return the predicted state x_hat
-    StateVec estimate_state(StateVec x, const DroneModel& model, const std::deque<InputVec>& u_sent, double dt) {
-        // one RK4 step per pending input
-        for (const InputVec& u : u_sent) {
-            x = model.rk4Step(x, u, dt);
+    // documented in cbf_filter.hpp
+    StateVec estimate_state(StateVec x, const DroneModel& model, const std::deque<TimedInput>& u_applied,
+                            double horizon) {
+        constexpr double kMaxStep = 0.02;  // [s] RK4 step limit (tilt servo omega_0 ~ 19 rad/s)
+        double t = 0.0;
+        for (std::size_t i = 0; i < u_applied.size() && t < horizon; ++i) {
+            // command i acts until command i + 1 starts (the last one until the horizon)
+            const double t_end = (i + 1 < u_applied.size()) ? std::min(u_applied[i + 1].t_start, horizon) : horizon;
+            const double duration = t_end - t;
+            if (duration <= 1e-9) {
+                continue;  // replaced before now
+            }
+            const int steps = static_cast<int>(std::ceil(duration / kMaxStep));
+            for (int k = 0; k < steps; ++k) {
+                x = model.rk4Step(x, u_applied[i].u, duration / steps);
+            }
+            t = t_end;
         }
         return x;
     }
 
+namespace {
 
     // --- 2a. Barrier function and CBF row of one half-plane ---
 
@@ -477,12 +485,12 @@ namespace {
 }  // namespace
 
 // Public entry point, documented in cbf_filter.hpp.
-bool safety_filter(const StateVec& x, const std::vector<Obstacle>& obstacles, const std::deque<InputVec>& u_sent,
+bool safety_filter(const StateVec& x, const std::vector<Obstacle>& obstacles, const std::deque<TimedInput>& u_applied,
                     const InputVec& u_ref, InputVec& u, const DroneModel& model, const BarrierFunctionParams& bf_params,
                     double& slack, int& num_rows, FilterDebug* debug) {
 
     // 1. state at which the new command acts 
-    const StateVec& x_hat = estimate_state(x, model, u_sent, bf_params.dt);
+    const StateVec& x_hat = estimate_state(x, model, u_applied, model.params().INPUT_DELAY_SEC);
     const double a_max = max_acceleration(bf_params, model.params());  // reachable in every direction, from max_tilt
     if (debug) {
         debug->p_hat = x_hat.segment<3>(PX);

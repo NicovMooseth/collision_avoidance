@@ -22,7 +22,7 @@ find_package(generate_parameter_library REQUIRED)
 find_package(map_obstacles REQUIRED)
 
 # ---- Algorithm library: plain C++, no ROS (exported) ----
-add_library(${PROJECT_NAME}_core src/clustering.cpp src/range_image.cpp src/cluster_split.cpp)
+add_library(${PROJECT_NAME}_core src/clustering.cpp src/range_image.cpp src/cluster_split.cpp src/kf.cpp)
 target_include_directories(${PROJECT_NAME}_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>

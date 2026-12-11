@@ -591,10 +591,17 @@ FlicClusteringNode::FlicClusteringNode()
     clustering_params_.min_matches = static_cast<std::size_t>(params_.history.min_matches);
     clustering_params_.reorient_ratio = params_.history.reorient_ratio;
     clustering_params_.min_size = params_.history.min_size;
-    // validation (one_of) guarantees "faces" or "centroid"
-    clustering_params_.velocity_method = params_.history.velocity_method == "centroid"
-                                             ? clustering::VelocityMethod::Centroid
-                                             : clustering::VelocityMethod::Faces;
+    clustering_params_.shrink_speed = params_.history.shrink_speed;
+    // validation (one_of) guarantees "faces", "centroid", "kf" or "kf_faces"
+    clustering_params_.velocity_method = params_.history.velocity_method == "centroid" ? clustering::VelocityMethod::Centroid
+                                         : params_.history.velocity_method == "kf"     ? clustering::VelocityMethod::KF
+                                         : params_.history.velocity_method == "kf_faces" ? clustering::VelocityMethod::KFFaces
+                                                                                       : clustering::VelocityMethod::Faces;
+    clustering_params_.kf_sigma_a = params_.history.kf_sigma_a;
+    clustering_params_.kf_sigma_meas = params_.history.kf_sigma_meas;
+    clustering_params_.kf_faces_sigma_meas = params_.history.kf_faces_sigma_meas;
+    clustering_params_.kf_sigma_v0 = params_.history.kf_sigma_v0;
+    clustering_params_.kf_gate = params_.history.kf_gate;
 
     // validation (one_of) guarantees "euclidean" or "angle"
     flic_params_.criterion = params_.flic.criterion == "angle" ? clustering::FlicCriterion::Angle

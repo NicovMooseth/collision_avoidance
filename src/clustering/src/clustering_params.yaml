@@ -382,10 +382,45 @@ clustering:
     velocity_method:
       type: string
       default_value: "faces"
-      description: "Velocity estimate of a track: 'faces' = least-squares lines through the min and max box face per box axis, which must agree (the smaller one is used, 0 if they move apart / together: points appearing on one side do not give a velocity); 'centroid' = least-squares line through the cluster centers"
+      description: "Velocity estimate of a track: 'faces' = least-squares lines through the min and max box face per box axis, which must agree (the smaller one is used, 0 if they move apart / together: points appearing on one side do not give a velocity); 'centroid' = least-squares line through the cluster centers; 'kf' = Kalman filter (constant velocity) on the cluster centers (history.kf_*); 'kf_faces' = Kalman filters on the min and max box faces, which must agree like with 'faces' (history.kf_*)"
       read_only: true
       validation:
-        one_of<>: [["faces", "centroid"]]
+        one_of<>: [["faces", "centroid", "kf", "kf_faces"]]
+    kf_sigma_a:
+      type: double
+      default_value: 1.0
+      description: "velocity_method 'kf' / 'kf_faces': standard deviation of the acceleration process noise; larger follows speed changes faster but is noisier [m/s^2]"
+      read_only: true
+      validation:
+        gt<>: [0.0]
+    kf_sigma_meas:
+      type: double
+      default_value: 0.05
+      description: "velocity_method 'kf': standard deviation of the measured cluster center per axis [m]"
+      read_only: true
+      validation:
+        gt<>: [0.0]
+    kf_faces_sigma_meas:
+      type: double
+      default_value: 0.1
+      description: "velocity_method 'kf_faces': standard deviation of a measured box face (the outermost point of the cluster: noisier than the center) [m]"
+      read_only: true
+      validation:
+        gt<>: [0.0]
+    kf_sigma_v0:
+      type: double
+      default_value: 1.0
+      description: "velocity_method 'kf' / 'kf_faces': standard deviation of the initial velocity (0) when a track's filter starts [m/s]"
+      read_only: true
+      validation:
+        gt<>: [0.0]
+    kf_gate:
+      type: double
+      default_value: 11.34
+      description: "velocity_method 'kf' (not used by 'kf_faces'): a cluster center with squared Mahalanobis distance to the prediction above this restarts the track's filter (center jumped: clusters splitting / merging, occlusion); 11.34 = 99 % of chi-squared with 3 DOF; 0 = no gate [-]"
+      read_only: true
+      validation:
+        gt_eq<>: [0.0]
     reorient_ratio:
       type: double
       default_value: 0.2
@@ -400,6 +435,13 @@ clustering:
       read_only: true
       validation:
         gt<>: [0.0]
+    shrink_speed:
+      type: double
+      default_value: 0.0
+      description: "Grow immediately, shrink slowly: the faces of a tracked box move outwards as measured, but inwards at most this fast (relative to the moving obstacle), so points hidden for a few scans do not make the box jump. Should be at least max_static_speed, else obstacles slightly slower than that leave a growing tail; 0 = off, always the box of the latest scan [m/s]"
+      read_only: true
+      validation:
+        gt_eq<>: [0.0]
     tentative_missed_scans:
       type: int
       default_value: 1

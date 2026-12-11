@@ -11,7 +11,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include <optional>
 
 namespace clustering {
 
@@ -211,6 +210,48 @@ bool lsSlope(const std::vector<double>& t, const std::vector<Eigen::Vector3d>& x
     return true;
 }
 
+/// Velocity of the box (world frame) from the velocities of its min and max faces along the box axes u, w, z. A rigid
+/// object moves both faces of an axis the same way: the smaller velocity if both have the same sign, else 0.
+Eigen::Vector3d agreedFaceVelocity(const Eigen::Vector3d& v_lo, const Eigen::Vector3d& v_hi,
+                                   const Eigen::Vector2d& axis) {
+    Eigen::Vector3d v_box;  // along u, w, z
+    for (int k = 0; k < 3; ++k) {
+        v_box(k) = v_lo(k) * v_hi(k) > 0.0
+                       ? std::copysign(std::min(std::abs(v_lo(k)), std::abs(v_hi(k))), v_lo(k))
+                       : 0.0;
+    }
+    return Eigen::Vector3d(axis.x(), axis.y(), 0.0) * v_box(0) + Eigen::Vector3d(-axis.y(), axis.x(), 0.0) * v_box(1) +
+           Eigen::Vector3d::UnitZ() * v_box(2);
+}
+
+/// A new Kalman filter at the measured position (noise sigma_meas [m]): v = 0 with standard deviation
+/// params.kf_sigma_v0.
+TrackFilter startFilter(const Eigen::Vector3d& position, const double stamp, const double sigma_meas,
+                        const ClusteringParams& params) {
+    Eigen::MatrixXd C = Eigen::MatrixXd::Zero(3, 6);  // measured: the position
+    C.leftCols(3) = Eigen::MatrixXd::Identity(3, 3);
+    const Eigen::MatrixXd R = sigma_meas * sigma_meas * Eigen::MatrixXd::Identity(3, 3);
+    Eigen::VectorXd x0 = Eigen::VectorXd::Zero(6);
+    x0.head(3) = position;
+    Eigen::VectorXd p0_diag(6);
+    p0_diag << Eigen::Vector3d::Constant(sigma_meas * sigma_meas),
+        Eigen::Vector3d::Constant(params.kf_sigma_v0 * params.kf_sigma_v0);
+    return TrackFilter{KalmanFilter(C, R, params.kf_sigma_a, x0, p0_diag.asDiagonal()), stamp};
+}
+
+/// Feed a measured position into the filter: predict to its stamp, then update. If gate > 0 and the squared Mahalanobis
+/// distance to the prediction is above it, the filter is not updated; returns false.
+bool updateFilter(TrackFilter& kf, const Eigen::Vector3d& position, const double stamp, const double gate) {
+    kf.filter.predict(stamp - kf.stamp);
+    kf.stamp = stamp;
+    if (gate > 0.0 && kf.filter.innovationDistance(position) > gate) {
+        return false;
+    }
+    kf.filter.update(position);
+    ++kf.num_updates;
+    return true;
+}
+
 }  // namespace
 
 // Least-squares lines over time use every (usable) measurement of the history, so they are less noisy than
@@ -235,7 +276,8 @@ void updateMotion(LidarObstacle& obstacle, const ClusteringParams& params) {
         if (t.size() < min_measurements || !lsSlope(t, centers, v)) {
             return;
         }
-    } else {
+    } 
+    if (params.velocity_method == VelocityMethod::Faces) {
         // latest measurements with the current box axis (faces of another frame are not comparable)
         const Eigen::Vector2d axis = obstacle.history.back().axis;
         std::vector<Eigen::Vector3d> lo, hi;
@@ -248,14 +290,34 @@ void updateMotion(LidarObstacle& obstacle, const ClusteringParams& params) {
         if (t.size() < min_measurements || !lsSlope(t, lo, v_lo) || !lsSlope(t, hi, v_hi)) {
             return;
         }
-        Eigen::Vector3d v_box;  // along u, w, z
-        for (int k = 0; k < 3; ++k) {
-            v_box(k) = v_lo(k) * v_hi(k) > 0.0
-                           ? std::copysign(std::min(std::abs(v_lo(k)), std::abs(v_hi(k))), v_lo(k))
-                           : 0.0;
+        v = agreedFaceVelocity(v_lo, v_hi, axis);
+    }
+    if (params.velocity_method == VelocityMethod::KF) {
+        const Measurement& m = obstacle.history.back();
+        if (!obstacle.kf || !updateFilter(*obstacle.kf, m.center, m.stamp, params.kf_gate)) {
+            obstacle.kf = startFilter(m.center, m.stamp, params.kf_sigma_meas, params);
         }
-        v = Eigen::Vector3d(axis.x(), axis.y(), 0.0) * v_box(0) + Eigen::Vector3d(-axis.y(), axis.x(), 0.0) * v_box(1) +
-            Eigen::Vector3d::UnitZ() * v_box(2);
+        if (obstacle.kf->num_updates < min_measurements) {
+            return;
+        }
+        v = obstacle.kf->filter.state().tail(3);
+    }
+    if (params.velocity_method == VelocityMethod::KFFaces) {
+        const Measurement& m = obstacle.history.back();
+        if (obstacle.kf_faces && obstacle.kf_faces->axis == m.axis) {
+            // no gate: a jump of one face is already rejected by agreedFaceVelocity, and restarting the filter would
+            // set v = 0 until it has enough measurements again (missed moving obstacles)
+            updateFilter(obstacle.kf_faces->lo, m.lo, m.stamp, 0.0);
+            updateFilter(obstacle.kf_faces->hi, m.hi, m.stamp, 0.0);
+        } else {  // first measurement, or a new box axis: faces of another frame are not comparable
+            obstacle.kf_faces = FaceFilters{m.axis, startFilter(m.lo, m.stamp, params.kf_faces_sigma_meas, params),
+                                            startFilter(m.hi, m.stamp, params.kf_faces_sigma_meas, params)};
+        }
+        const FaceFilters& faces = *obstacle.kf_faces;
+        if (faces.lo.num_updates < min_measurements) {  // lo and hi are always updated together
+            return;
+        }
+        v = agreedFaceVelocity(faces.lo.filter.state().tail(3), faces.hi.filter.state().tail(3), m.axis);
     }
 
     // slow tracks are static: their velocity is mostly measurement noise
@@ -265,13 +327,32 @@ void updateMotion(LidarObstacle& obstacle, const ClusteringParams& params) {
     }
 }
 
+void limitShrinking(LidarObstacle& obstacle, const std::vector<HalfPlane>& previous_planes,
+                    const Eigen::Vector2d& previous_axis, const double dt, const ClusteringParams& params) {
+    if (params.shrink_speed <= 0.0 || previous_planes.size() != obstacle.planes.size() ||
+        previous_axis != obstacle.axis) {
+        return;
+    }
+    // offset of a face = -(its position along the outward normal): a larger offset is further inwards
+    const double max_shrink = params.shrink_speed * std::max(0.0, dt);
+    const Eigen::Vector3d displacement = obstacle.v * dt;  // 0 for static tracks
+    for (std::size_t i = 0; i < obstacle.planes.size(); ++i) {
+        HalfPlane& face = obstacle.planes[i];
+        const double moved_offset = previous_planes[i].offset - face.normal.dot(displacement);
+        face.offset = std::min(face.offset, moved_offset + max_shrink);
+    }
+}
+
 void updateLidarObs(LidarObstacle& obstacle, const std::vector<Eigen::Vector3d>& cluster_points, const double stamp,
                     const ClusteringParams& params) {
     if (cluster_points.empty()) {
         throw std::invalid_argument("updateLidarObs: no cluster points");
     }
+    const std::vector<HalfPlane> previous_planes = obstacle.planes;
+    const Eigen::Vector2d previous_axis = obstacle.axis;
+    const double dt = stamp - obstacle.last_seen;  // only used if there is a previous box
     updatePlanes(obstacle, cluster_points, params);
-    // faces of the box along its axes u, w, z (fitAlignedBox order +u, -u, +w, -w, +z, -z; face at s_max has
+    // measured faces of the box along its axes u, w, z (fitAlignedBox order +u, -u, +w, -w, +z, -z; face at s_max has
     // offset -s_max, face at s_min has offset +s_min)
     const auto& box = obstacle.planes;
     Measurement measurement{stamp, avgPoint(cluster_points)};
@@ -281,6 +362,7 @@ void updateLidarObs(LidarObstacle& obstacle, const std::vector<Eigen::Vector3d>&
     updateHistory(obstacle, measurement, params);
     updateTime(obstacle, stamp);
     updateMotion(obstacle, params);
+    limitShrinking(obstacle, previous_planes, previous_axis, dt, params);
     if (static_cast<std::size_t>(obstacle.num_matches) >= std::max<std::size_t>(1, params.min_matches)) {
         obstacle.confirmed = true;
     }

@@ -289,35 +289,6 @@ visualization_msgs::msg::MarkerArray toBarrierMarkers(const std_msgs::msg::Heade
     return markers;
 }
 
-/// @brief Closest obstacle to a position, for the collision check of the node.
-struct ClosestObstacle {
-    std::size_t index = 0;                                         ///< index into the obstacles
-    double distance = std::numeric_limits<double>::infinity();     ///< [m] signed distance, < 0 inside
-};
-
-/// @brief Obstacle with the smallest signed distance to p. The signed distance to a convex obstacle is approximated by
-///        max_i (n_i·p + offset_i) over its planes: exact inside (< 0, penetration depth) and in front of a face; next to
-///        an edge or corner it is below the true distance (conservative). Obstacles without planes or with ignore[o]
-///        are skipped.
-/// @return distance = +inf if there is no obstacle with planes
-ClosestObstacle closestObstacle(const std::vector<cbf_safety_filter::Obstacle>& obstacles, const Eigen::Vector3d& p,
-                                const std::vector<bool>& ignore) {
-    ClosestObstacle closest;
-    for (std::size_t o = 0; o < obstacles.size(); ++o) {
-        if (ignore[o] || obstacles[o].planes.empty()) {
-            continue;
-        }
-        double d = -std::numeric_limits<double>::infinity();
-        for (const auto& plane : obstacles[o].planes) {
-            d = std::max(d, plane.normal.dot(p) + plane.offset);
-        }
-        if (d < closest.distance) {
-            closest = {o, d};
-        }
-    }
-    return closest;
-}
-
 }  // namespace
 
 CbfNode::CbfNode() : Node("cbf_node") {
@@ -329,6 +300,8 @@ CbfNode::CbfNode() : Node("cbf_node") {
     // params conversion
     bf_params_ = toBarrierFunctionParams(params_);
     model_.emplace(toModelParams(params_));
+    prediction_params_.n_predict = static_cast<int>(params_.collision_prediction.N_PREDICT);
+    prediction_params_.dt = bf_params_.dt;
 
     // --- MAP LOADING ---
     const std::string map_path = resolveMapPath(params_.map.path);
@@ -380,14 +353,16 @@ void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
     }
     const rclcpp::Time t = now();
 
-    // update u_sent and pending_ 
+    // update pending_ and u_applied
     const rclcpp::Time cutoff = t - rclcpp::Duration::from_seconds(model_->params().INPUT_DELAY_SEC);
-    while (!pending_.empty() && pending_.front().first < cutoff) {
+    // keep the newest command sent before the cutoff: the drone is applying it right now
+    while (pending_.size() >= 2 && pending_[1].first <= cutoff) {
         pending_.pop_front();
     }
-    std::deque<ekf_estimator::InputVec> u_sent;
+    // each command acts from its send time + INPUT_DELAY_SEC on (relative to now)
+    std::deque<cbf_safety_filter::TimedInput> u_applied;
     for (const auto& [stamp, u_pending] : pending_) {
-        u_sent.push_back(u_pending);
+        u_applied.push_back({(stamp - cutoff).seconds(), u_pending});
     }
 
     // reference input from msg
@@ -399,44 +374,51 @@ void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
     obstacles.insert(obstacles.end(), map_obstacles_.begin(), map_obstacles_.end());
     obstacles.insert(obstacles.end(), tracked_obstacles_.begin(), tracked_obstacles_.end());
 
-    // collision check at the current (estimated) state: inside an obstacle (ERROR), or in its unsafe region h < 0
-    // (unsafe region: map obstacles in collision_check.IGNORE_MAP_IDS are skipped)
-    // (WARN, h as in the filter: distance minus R_SAFETY, reaction and braking distance, METHOD)
+    // collision check (collisionCheck) of the current state and of the predicted states (constant velocity,
+    // N_PREDICT steps after the input delay):
+    //   COLLISION (ERROR)            now inside an obstacle (all obstacles)
+    //   Unsafe region (WARN)         now h < 0 (h as in the filter: distance minus R_SAFETY, reaction and braking
+    //                                distance, METHOD; map obstacles in collision_check.IGNORE_MAP_IDS are skipped)
+    //   Predicted collision / unsafe region (WARN)   the same, first predicted state, if not already now
     {
-        const Eigen::Vector3d p = state_->segment<3>(ekf_estimator::PX);
-        // unsafe region only: map obstacles in collision_check.IGNORE_MAP_IDS (floor, ceiling) are skipped; the map
-        // comes first. Collisions are reported for every obstacle.
         std::vector<bool> ignore(obstacles.size(), false);
         const auto& ignore_ids = params_.collision_check.IGNORE_MAP_IDS;
         for (std::size_t o = 0; o < map_obstacles_.size(); ++o) {
             ignore[o] = std::find(ignore_ids.begin(), ignore_ids.end(), obstacles[o].id) != ignore_ids.end();
         }
-        const ClosestObstacle closest = closestObstacle(obstacles, p, std::vector<bool>(obstacles.size(), false));
-        if (closest.distance < 0.0) {
+        const auto x_pred = cbf_safety_filter::predictStates(*state_, u_applied, *model_, prediction_params_);
+        const auto check = cbf_safety_filter::collisionCheck(
+            *state_, t.seconds(), x_pred, t.seconds() + model_->params().INPUT_DELAY_SEC, obstacles, ignore,
+            bf_params_, model_->params(), prediction_params_);
+
+        const Eigen::Vector3d p = state_->segment<3>(ekf_estimator::PX);
+        const double speed = state_->segment<3>(ekf_estimator::VX).norm();
+        auto kind = [&](std::size_t index) { return index < map_obstacles_.size() ? "map" : "LiDAR"; };
+        const auto& collision = check.collision;
+        const auto& unsafe = check.unsafe;
+        if (collision.found && collision.step == 0) {
             RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 1000,
                                   "COLLISION: drone inside %s obstacle %d (%.2f m deep) at (%.2f, %.2f, %.2f)",
-                                  closest.index < map_obstacles_.size() ? "map" : "LiDAR", obstacles[closest.index].id,
-                                  -closest.distance, p.x(), p.y(), p.z());
-        } else {
-            // obstacle with the smallest h
-            double h_min = std::numeric_limits<double>::infinity();
-            std::size_t worst = 0;
-            for (std::size_t o = 0; o < obstacles.size(); ++o) {
-                if (ignore[o]) {
-                    continue;
-                }
-                const double h = cbf_safety_filter::barrierValue(*state_, obstacles[o], bf_params_, model_->params());
-                if (h < h_min) {
-                    h_min = h;
-                    worst = o;
-                }
-            }
-            if (h_min < 0.0) {
-                RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
-                                     "Unsafe region: h = %.2f m for %s obstacle %d at (%.2f, %.2f, %.2f), speed %.2f m/s",
-                                     h_min, worst < map_obstacles_.size() ? "map" : "LiDAR", obstacles[worst].id, p.x(),
-                                     p.y(), p.z(), state_->segment<3>(ekf_estimator::VX).norm());
-            }
+                                  kind(collision.index), obstacles[collision.index].id, -collision.value, p.x(), p.y(),
+                                  p.z());
+        } else if (unsafe.found && unsafe.step == 0) {
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
+                                 "Unsafe region: h = %.2f m for %s obstacle %d at (%.2f, %.2f, %.2f), speed %.2f m/s",
+                                 unsafe.value, kind(unsafe.index), obstacles[unsafe.index].id, p.x(), p.y(), p.z(),
+                                 speed);
+        }
+        if (collision.found && collision.step > 0) {
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
+                                 "Predicted COLLISION in %.2f s: %s obstacle %d, at (%.2f, %.2f, %.2f), speed %.2f m/s",
+                                 collision.time, kind(collision.index), obstacles[collision.index].id, p.x(), p.y(),
+                                 p.z(), speed);
+        }
+        if (unsafe.found && unsafe.step > 0) {
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
+                                 "Predicted unsafe region in %.2f s: h = %.2f m for %s obstacle %d, at (%.2f, %.2f, %.2f), "
+                                 "speed %.2f m/s",
+                                 unsafe.time, unsafe.value, kind(unsafe.index), obstacles[unsafe.index].id, p.x(), p.y(),
+                                 p.z(), speed);
         }
     }
 
@@ -450,7 +432,7 @@ void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
     cbf_safety_filter::FilterDebug debug;
 
     // --- CBF OPTIMIZATION CALL ---
-    if (!cbf_safety_filter::safety_filter(*state_, obstacles, u_sent, u_ref, u,
+    if (!cbf_safety_filter::safety_filter(*state_, obstacles, u_applied, u_ref, u,
                                             *model_, bf_params_, slack, num_rows,
                                             publish_markers ? &debug : nullptr)) {
         // TODO: decide on a fallback (u_ref unchanged is sent for now)

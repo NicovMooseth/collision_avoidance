@@ -31,13 +31,20 @@ namespace cbf_safety_filter {
         double alpha;       ///< [1/s]   CBF gain in h_dot >= -alpha * h (larger = approaches the boundary faster)
         double max_tilt;    ///< [rad]   limit of the total tilt (roll and pitch combined: tan² roll + tan² pitch <= tan² max_tilt)
         double max_v_z;     ///< [m/s]   limit for the vertical velocity command
-        double dt;          ///< [s]     command period: each sent input is applied for dt in the state prediction
+        double dt;          ///< [s]     step of the collision prediction (not used by the filter itself)
         double rho;         ///< [-]     QP weight of the slacks s_i (larger = constraints are relaxed less)
         BarrierMethod method;  ///< how the planes of an obstacle are combined into h_obs
         double k_lse;  ///< [1/m]   sharpness of the LSE smooth max; at most log(n)/k below max_i h_i (n planes used)
         int lse_max_planes = 3;  ///< [-] LSE over the planes with the largest h_i only, at most this many (n);
                                  ///<     <= 0: all planes of the obstacle
         double obstacle_range;  ///< [m]  only obstacles with h_obs <= obstacle_range get a CBF row; < 0: all obstacles
+    };
+
+    /// @brief A command as the drone applies it: from t_start on until the next command starts.
+    ///        t_start [s] relative to now = send time + INPUT_DELAY_SEC - now; <= 0 for the command applied right now.
+    struct TimedInput {
+        double t_start;
+        InputVec u;
     };
 
     /// @brief Used to track when obstacles arrive / disappear
@@ -88,7 +95,8 @@ namespace cbf_safety_filter {
     ///        stays outside of all obstacles.
     /// @param x            current (estimated) drone state
     /// @param obstacles    convex obstacles (map, tracked), world frame
-    /// @param u_sent       commands already sent but not yet acting on the drone (input delay), oldest first
+    /// @param u_applied    sent commands with the time they reach the drone, oldest first: the one applied now
+    ///                     (t_start <= 0) and the ones not applied yet (input delay), see estimate_state()
     /// @param u_ref        nominal command from the controller (roll, pitch, vertical velocity, ...)
     /// @param[out] u       safe command; only written if the function returns true
     /// @param model        drone dynamics model, used to predict the state over the input delay
@@ -100,9 +108,20 @@ namespace cbf_safety_filter {
     /// @param[out] debug   optional: barrier of every obstacle at x_hat (e.g. for markers); nullptr = not computed.
     ///                     Filled even if the QP fails.
     /// @return true if the QP was solved and u is valid, false otherwise (caller decides on a fallback)
-    bool safety_filter(const StateVec& x, const std::vector<Obstacle>& obstacles, const std::deque<InputVec>& u_sent,
+    bool safety_filter(const StateVec& x, const std::vector<Obstacle>& obstacles, const std::deque<TimedInput>& u_applied,
                        const InputVec& u_ref, InputVec& u, const DroneModel& model, const BarrierFunctionParams& bf_params,
                        double& slack, int& num_rows, FilterDebug* debug = nullptr);
+
+    /// @brief Predict the state at which a newly computed command starts to act (now + horizon, horizon =
+    ///        INPUT_DELAY_SEC). Until then the drone applies the commands already sent: each one from its t_start
+    ///        until the next one starts (the real command timing, independent of the command rate). The model is
+    ///        integrated piecewise with constant input, in RK4 steps of at most 0.02 s.
+    /// @param x         current state of the drone (copied, then integrated forward)
+    /// @param u_applied sent commands, oldest first, t_start relative to now; the first one should have t_start <= 0
+    ///                  (the command applied now). If it starts later, it is also used before (no older command known).
+    /// @param horizon   [s] integration time, INPUT_DELAY_SEC
+    /// @return the predicted state x_hat (x itself if u_applied is empty or horizon <= 0)
+    StateVec estimate_state(StateVec x, const DroneModel& model, const std::deque<TimedInput>& u_applied, double horizon);
 
     /// @brief Barrier function h_obs of one obstacle at state x, as in the filter: h_i of each plane (distance minus
     ///        r_safety, reaction and braking distance) combined by bf_params.method (max_h or LSE).

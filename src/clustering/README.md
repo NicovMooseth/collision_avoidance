@@ -144,7 +144,13 @@ measurements (stamp, cluster center). Per scan:
    - box of the cluster (planes): the track keeps its horizontal box axis over the scans and only refits the
      extents. It takes the PCA axis of the new cluster only if the footprint with the kept axis is larger than
      (1 + `history.reorient_ratio`) × the PCA footprint, so the box does not rotate with the PCA of every scan.
-   - velocity
+   - velocity, from the measured box faces
+   - **grow immediately, shrink slowly** (`history.shrink_speed` $> 0$): a face that moved outwards is taken as
+     measured, a face that moved inwards may move at most `shrink_speed` $\cdot\,\Delta t$ relative to the obstacle
+     (previous box moved by $v\,\Delta t$). The published box always contains the measured one, and points hidden for a
+     few scans do not make it jump. It does not apply to a new box axis: then the measured box is taken. Choose
+     `shrink_speed` $\ge$ `max_static_speed`: an obstacle just below that speed counts as static ($v = 0$), and its rear
+     face would otherwise fall behind more and more.
 
 A track is **confirmed** (and published) once it was matched in `history.min_matches` scans.
 
@@ -158,6 +164,18 @@ The velocity comes from least-squares lines over the history, $\mathrm{slope}(x)
   sign, else 0.
 - **`centroid`**: slope of the cluster centers $c_k$. Every change of the visible points moves the center, so
   occlusion gives false velocities.
+- **`kf`**: Kalman filter per track with a constant-velocity model, state $[p, v]$ of the cluster center. Each
+  measurement is one predict (time since the last one, process noise `history.kf_sigma_a`) and one update (center
+  with noise `history.kf_sigma_meas`, Joseph form). The filter starts at the first center with $v = 0$ (uncertainty
+  `history.kf_sigma_v0`). A center whose squared Mahalanobis distance to the prediction exceeds `history.kf_gate`
+  (a jump: clusters splitting or merging, occlusion) restarts the filter there. Uses the whole track, not only the
+  history; like `centroid` it sees every change of the visible points.
+- **`kf_faces`**: the filter of `kf` on the box faces instead of the center: one filter on the min faces and one on the
+  max faces along the box axes ($u, w, z$), with face noise `history.kf_faces_sigma_meas`. Per axis their velocities
+  are combined as in `faces` (the smaller one if both have the same sign, else 0), so points appearing or
+  disappearing on one side do not give a velocity. There is no gate: the combination already rejects jumps of one
+  face, and a restart would hide moving obstacles for `history.min_measurements` scans. A new box axis restarts both
+  filters.
 
 It is only estimated with at least `history.min_measurements` (usable) measurements. Uneven time steps (lost scans,
 occlusion) are handled correctly. If $\lVert v \rVert \le$ `history.max_static_speed`, the track is `STATIC` with
@@ -233,10 +251,16 @@ values below are those of `config/flic_clustering.yaml`.
 | `split.reuse_max_growth` | 0.2 | – | `reuse`: maximum volume growth per scan, else split again |
 | `history.num_measurements` | 5 | – | measurements kept per track |
 | `history.min_measurements` | 3 | – | measurements before the velocity is estimated |
-| `history.velocity_method` | `faces` | – | `faces` (both box faces must move) or `centroid` |
+| `history.velocity_method` | `faces` | – | `faces` (both box faces must move), `centroid`, `kf` or `kf_faces` |
+| `history.kf_sigma_a` | 1.0 | m/s² | `kf`, `kf_faces`: acceleration process noise |
+| `history.kf_sigma_meas` | 0.05 | m | `kf`: noise of the cluster center |
+| `history.kf_faces_sigma_meas` | 0.1 | m | `kf_faces`: noise of a box face |
+| `history.kf_sigma_v0` | 1.0 | m/s | `kf`, `kf_faces`: initial velocity uncertainty |
+| `history.kf_gate` | 11.34 | – | `kf`: restart the filter above this squared Mahalanobis distance; 0 = off |
 | `history.max_static_speed` | 0.75 | m/s | slower tracks are static |
 | `history.max_association_distance` | 0.5 (default) | m | maximum distance of predicted track center and cluster center |
 | `history.reorient_ratio` | 0.2 | – | keep the box axis unless the PCA footprint is this much smaller |
+| `history.shrink_speed` | 0 (off) | m/s | box faces move inwards at most this fast (outwards: immediately) |
 | `history.min_matches` | 3 | – | scans before a track is confirmed and published |
 | `history.tentative_missed_scans` | 1 | – | missed scans an unconfirmed track survives |
 | `history.track_timeout` | 0.5 | s | confirmed tracks not seen this long are deleted |

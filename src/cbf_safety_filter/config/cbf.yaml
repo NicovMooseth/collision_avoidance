@@ -19,7 +19,7 @@ cbf_node:
       ALPHA: 1.0
       MAX_TILT: 0.2618 # 15 deg
       MAX_V_Z: 6.0
-      DT: 0.0667   # 15 Hz
+      DT: 0.0667   # [s] step of the collision prediction (state prediction over the input delay uses the real command times)
       METHOD: "LSE"   # "LSE" or "max_h"
       K_LSE: 10.0       # [1/m], only for LSE: at most log(n)/10 conservative (n planes used: LSE_MAX_PLANES)
       LSE_MAX_PLANES: 3   # LSE over the 3 planes with the largest h only: shift log(3)/K_LSE = 0.11 m; <= 0: all planes

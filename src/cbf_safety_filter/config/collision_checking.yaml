@@ -1,0 +1,7 @@
+# Parameter VALUES of the collision prediction of cbf_node (collision_prediction.* in src/cbf_params.yaml),
+# loaded by the launch file after config/cbf.yaml. The top-level key must match the node name.
+cbf_node:
+  ros__parameters:
+
+    collision_prediction:
+      N_PREDICT: 15   # prediction steps; horizon = N_PREDICT x barrier_function.DT (15 x 0.0667 s = 1.0 s)

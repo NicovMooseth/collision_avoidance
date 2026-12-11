@@ -76,7 +76,7 @@ cbf:
     DT:
       type: double
       default_value: 0.0667
-      description: "Command period (15 Hz on /control_input/mux): each sent input is applied for DT in the state prediction [s]"
+      description: "Step of the collision prediction (collision_prediction.N_PREDICT steps). The state prediction over the input delay uses the real send times of the commands, not DT [s]"
       validation:
         gt<>: [0.0]
     METHOD:
@@ -182,6 +182,15 @@ cbf:
       read_only: true
       validation:
         not_empty<>: null
+
+  collision_prediction:
+    N_PREDICT:
+      type: int
+      default_value: 15
+      description: "Prediction steps of the collision check (constant velocity extrapolation from the state after the commands already sent); horizon = N_PREDICT x barrier_function.DT [-]"
+      read_only: true
+      validation:
+        gt_eq<>: [0]
 
   collision_check:
     IGNORE_MAP_IDS:
