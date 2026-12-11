@@ -1,4 +1,4 @@
-#include "clustering/box_filter.hpp"
+#include "clustering/box_kalman_filter.hpp"
 
 #include <Eigen/Geometry>
 
@@ -16,7 +16,7 @@ Box toBox(const Eigen::Vector2d& u, const Eigen::Vector3d& lo, const Eigen::Vect
     return box;
 }
 
-BoxFilter::BoxFilter(const Box& box, const double& sigma_a, const double& sigma_m, const double& sigma_v0) {
+BoxKalmanFilter::BoxKalmanFilter(const Box& box, const double& sigma_a, const double& sigma_m, const double& sigma_v0) {
     x_ = Eigen::VectorXd::Zero(12);
     x_.head(6) = boxToMeas(box);
     H_ = Eigen::MatrixXd::Zero(6, 12);
@@ -29,13 +29,13 @@ BoxFilter::BoxFilter(const Box& box, const double& sigma_a, const double& sigma_
     yaw_ = box.yaw;
 }
 
-void BoxFilter::predict(const double& dt) {
+void BoxKalmanFilter::predict(const double& dt) {
     const Eigen::MatrixXd A = processMatrix(dt);
     x_ = A * x_;
     P_ = A * P_ * A.transpose() + processNoise(dt);
 }
 
-void BoxFilter::update(const Box& box){
+void BoxKalmanFilter::update(const Box& box){
     // the box has new axes: the old offsets can not be compared with the new ones
     if (std::abs(box.yaw - yaw_) > 1e-6) {
         changeAxis(box);
@@ -51,7 +51,7 @@ void BoxFilter::update(const Box& box){
     P_ = (Eigen::MatrixXd::Identity(12, 12) - K * H_) * P_;
 }
 
-void BoxFilter::changeAxis(const Box& box) {
+void BoxKalmanFilter::changeAxis(const Box& box) {
     // velocity of the box along the old axes u, v, w
     // the offset of a +face gets smaller when the box moves in +direction: minus sign
     Eigen::Vector3d vel_old;
@@ -82,7 +82,7 @@ void BoxFilter::changeAxis(const Box& box) {
     yaw_ = box.yaw;
 }
 
-double BoxFilter::boxVelocity(const double& vel_pos, const double& vel_neg) {
+double BoxKalmanFilter::boxVelocity(const double& vel_pos, const double& vel_neg) {
     // both faces move in + direction: take the slower one
     if (vel_pos > 0.0 && vel_neg > 0.0) {
         return std::min(vel_pos, vel_neg);
@@ -95,11 +95,11 @@ double BoxFilter::boxVelocity(const double& vel_pos, const double& vel_neg) {
     return 0.0;
 }
 
-const Eigen::VectorXd BoxFilter::getState() {
+const Eigen::VectorXd BoxKalmanFilter::getState() {
     return x_;
 }
 
-Box BoxFilter::getBox() {
+Box BoxKalmanFilter::getBox() {
     const Eigen::Matrix3d rot = Eigen::AngleAxisd(yaw_, Eigen::Vector3d::UnitZ()).toRotationMatrix();
 
     // position of the faces along u, v, w: offset = -position for the + faces
@@ -113,7 +113,7 @@ Box BoxFilter::getBox() {
     return box;
 }
 
-Eigen::Vector3d BoxFilter::getVelocity() {
+Eigen::Vector3d BoxKalmanFilter::getVelocity() {
     const Eigen::Matrix3d rot = Eigen::AngleAxisd(yaw_, Eigen::Vector3d::UnitZ()).toRotationMatrix();
 
     Eigen::Vector3d vel_uvw;
@@ -123,12 +123,12 @@ Eigen::Vector3d BoxFilter::getVelocity() {
     return rot * vel_uvw;
 }
 
-Eigen::MatrixXd BoxFilter::kalmanGain() {
+Eigen::MatrixXd BoxKalmanFilter::kalmanGain() {
     const Eigen::MatrixXd K = P_ * H_.transpose() * (H_ * P_ * H_.transpose() + R_).inverse();
     return K;
 }
 
-Eigen::VectorXd BoxFilter::boxToMeas (const Box& box) {
+Eigen::VectorXd BoxKalmanFilter::boxToMeas (const Box& box) {
     const Eigen::Matrix3d rot = Eigen::AngleAxisd(box.yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix();
 
     // center of the box along u, v, w (origin of uvw is world origin), measured from the world origin: (u.dot(center), v.dot(center), w.dot(center))
@@ -155,13 +155,13 @@ Eigen::VectorXd BoxFilter::boxToMeas (const Box& box) {
     return meas;
 }
 
-Eigen::MatrixXd BoxFilter::processMatrix(const double& dt) {
+Eigen::MatrixXd BoxKalmanFilter::processMatrix(const double& dt) {
     Eigen::MatrixXd A = Eigen::MatrixXd::Identity(12, 12);
     A.topRightCorner(6, 6) = Eigen::MatrixXd::Identity(6, 6) * dt;
     return A;
 }
 
-Eigen::MatrixXd BoxFilter::processNoise(const double& dt) {
+Eigen::MatrixXd BoxKalmanFilter::processNoise(const double& dt) {
     Eigen::MatrixXd G = Eigen::MatrixXd::Zero(12, 6);
     G.topRows(6) = 0.5 * dt * dt * Eigen::MatrixXd::Identity(6, 6);
     G.bottomRows(6) = dt * Eigen::MatrixXd::Identity(6, 6);

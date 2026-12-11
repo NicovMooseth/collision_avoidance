@@ -594,11 +594,11 @@ FlicClusteringNode::FlicClusteringNode()
     clustering_params_.reorient_ratio = params_.history.reorient_ratio;
     clustering_params_.min_size = params_.history.min_size;
     clustering_params_.shrink_speed = params_.history.shrink_speed;
-    // validation (one_of) guarantees "faces", "centroid", "kf", "kf_faces" or "box_filter"
+    // validation (one_of) guarantees "faces", "centroid", "kf", "kf_faces" or "box_kalman_filter"
     clustering_params_.velocity_method = params_.history.velocity_method == "centroid" ? clustering::VelocityMethod::Centroid
                                          : params_.history.velocity_method == "kf"     ? clustering::VelocityMethod::KF
                                          : params_.history.velocity_method == "kf_faces" ? clustering::VelocityMethod::KFFaces
-                                         : params_.history.velocity_method == "box_filter" ? clustering::VelocityMethod::BoxFilter
+                                         : params_.history.velocity_method == "box_kalman_filter" ? clustering::VelocityMethod::BoxKalmanFilter
                                                                                        : clustering::VelocityMethod::Faces;
     clustering_params_.kf_sigma_a = params_.history.kf_sigma_a;
     clustering_params_.kf_sigma_meas = params_.history.kf_sigma_meas;

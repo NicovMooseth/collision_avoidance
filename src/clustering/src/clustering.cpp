@@ -323,23 +323,23 @@ void updateMotion(LidarObstacle& obstacle, const ClusteringParams& params) {
         v = agreedFaceVelocity(faces.lo.filter.state().tail(3), faces.hi.filter.state().tail(3), m.axis);
     }
 
-    if (params.velocity_method == VelocityMethod::BoxFilter) {
+    if (params.velocity_method == VelocityMethod::BoxKalmanFilter) {
         const Measurement& m = obstacle.history.back();
         const Box box = toBox(m.axis, m.lo, m.hi);
-        if (obstacle.box_filter) {
-            TrackBoxFilter& track = *obstacle.box_filter;
+        if (obstacle.box_kalman_filter) {
+            TrackBoxKalmanFilter& track = *obstacle.box_kalman_filter;
             track.filter.predict(m.stamp - track.stamp);
             track.filter.update(box);  // also handles a new box axis
             track.stamp = m.stamp;
             ++track.num_updates;
         } else {
-            obstacle.box_filter = TrackBoxFilter{
-                BoxFilter(box, params.kf_sigma_a, params.kf_faces_sigma_meas, params.kf_sigma_v0), m.stamp};
+            obstacle.box_kalman_filter = TrackBoxKalmanFilter{
+                BoxKalmanFilter(box, params.kf_sigma_a, params.kf_faces_sigma_meas, params.kf_sigma_v0), m.stamp};
         }
-        if (obstacle.box_filter->num_updates < min_measurements) {
+        if (obstacle.box_kalman_filter->num_updates < min_measurements) {
             return;
         }
-        v = obstacle.box_filter->filter.getVelocity();
+        v = obstacle.box_kalman_filter->filter.getVelocity();
     }
 
     // slow tracks are static: their velocity is mostly measurement noise. Becoming dynamic takes several fast

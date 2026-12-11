@@ -176,7 +176,7 @@ The velocity comes from least-squares lines over the history, $\mathrm{slope}(x)
   disappearing on one side do not give a velocity. There is no gate: the combination already rejects jumps of one
   face, and a restart would hide moving obstacles for `history.min_measurements` scans. A new box axis restarts both
   filters.
-- **`box_filter`**: one filter per track on the offsets of its 6 box faces (`box_filter.hpp`), with the same model,
+- **`box_kalman_filter`**: one filter per track on the offsets of its 6 box faces (`box_kalman_filter.hpp`), with the same model,
   parameters and combination of opposite faces as `kf_faces`. A new box axis does not restart it: the offsets are taken
   from the new box and the velocity is rotated into the new axes, so moving obstacles stay moving.
 
@@ -259,11 +259,11 @@ values below are those of `config/flic_clustering.yaml`.
 | `split.reuse_max_growth` | 0.2 | – | `reuse`: maximum volume growth per scan, else split again |
 | `history.num_measurements` | 5 | – | measurements kept per track |
 | `history.min_measurements` | 3 | – | measurements before the velocity is estimated |
-| `history.velocity_method` | `faces` | – | `faces` (both box faces must move), `centroid`, `kf`, `kf_faces` or `box_filter` |
-| `history.kf_sigma_a` | 1.0 | m/s² | `kf`, `kf_faces`, `box_filter`: acceleration process noise |
+| `history.velocity_method` | `faces` | – | `faces` (both box faces must move), `centroid`, `kf`, `kf_faces` or `box_kalman_filter` |
+| `history.kf_sigma_a` | 1.0 | m/s² | `kf`, `kf_faces`, `box_kalman_filter`: acceleration process noise |
 | `history.kf_sigma_meas` | 0.05 | m | `kf`: noise of the cluster center |
-| `history.kf_faces_sigma_meas` | 0.1 | m | `kf_faces`, `box_filter`: noise of a box face |
-| `history.kf_sigma_v0` | 1.0 | m/s | `kf`, `kf_faces`, `box_filter`: initial velocity uncertainty |
+| `history.kf_faces_sigma_meas` | 0.1 | m | `kf_faces`, `box_kalman_filter`: noise of a box face |
+| `history.kf_sigma_v0` | 1.0 | m/s | `kf`, `kf_faces`, `box_kalman_filter`: initial velocity uncertainty |
 | `history.kf_gate` | 11.34 | – | `kf`: restart the filter above this squared Mahalanobis distance; 0 = off |
 | `history.max_static_speed` | 0.75 | m/s | a static track becomes dynamic above this speed ... |
 | `history.dynamic_scans` | 1 | – | ... in this many measurements in a row |

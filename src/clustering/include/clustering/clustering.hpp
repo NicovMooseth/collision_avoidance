@@ -5,7 +5,7 @@
 
 #include "map_obstacles/map_obstacles.hpp"
 #include "map_obstacles/half_plane.hpp"
-#include "clustering/box_filter.hpp"
+#include "clustering/box_kalman_filter.hpp"
 #include "clustering/kf.hpp"
 
 #include <Eigen/Core>
@@ -39,7 +39,7 @@ enum class VelocityMethod {
     Faces,     ///< least-squares lines through the two box faces per axis; they must agree (see updateMotion)
     KF,        ///< Kalman filter (constant velocity) on the cluster centers (see updateMotion)
     KFFaces,   ///< Kalman filters on the min and max box faces; they must agree like with Faces (see updateMotion)
-    BoxFilter,  ///< Kalman filter on the 6 box faces that keeps the velocity when the box axis changes (see updateMotion)
+    BoxKalmanFilter,  ///< Kalman filter on the 6 box faces that keeps the velocity when the box axis changes (see updateMotion)
 };
 
 /// Kalman filter of one tracked position (the cluster center, or three box faces).
@@ -57,9 +57,9 @@ struct FaceFilters {
     TrackFilter hi;        ///< max faces along u, w, z (Measurement::hi)
 };
 
-/// Kalman filter of the box of one track (VelocityMethod::BoxFilter).
-struct TrackBoxFilter {
-    clustering::BoxFilter filter;
+/// Kalman filter of the box of one track (VelocityMethod::BoxKalmanFilter).
+struct TrackBoxKalmanFilter {
+    clustering::BoxKalmanFilter filter;
     double stamp;                 ///< stamp of the last update [s]
     std::size_t num_updates = 1;  ///< measurements in the filter, including the first [-]
 };
@@ -81,7 +81,7 @@ struct LidarObstacle {
     Eigen::Vector3d v = Eigen::Vector3d::Zero();  ///< velocity estimate, world frame [m/s]
     std::optional<TrackFilter> kf;   ///< Kalman filter of the center, only with VelocityMethod::KF
     std::optional<FaceFilters> kf_faces;  ///< Kalman filters of the box faces, only with VelocityMethod::KFFaces
-    std::optional<TrackBoxFilter> box_filter;  ///< Kalman filter of the box, only with VelocityMethod::BoxFilter
+    std::optional<TrackBoxKalmanFilter> box_kalman_filter;  ///< Kalman filter of the box, only with VelocityMethod::BoxKalmanFilter
     Eigen::Vector2d axis = Eigen::Vector2d::Zero();  ///< horizontal box axis u kept over the scans (updatePlanes);
                                                      ///< zero until the first box
 };
@@ -109,10 +109,10 @@ struct ClusteringParams {
     double shrink_speed;         ///< limitShrinking: the faces of a box move inwards at most this fast [m/s];
                                  ///< <= 0: off, the box is always the one of the latest measurement
     VelocityMethod velocity_method;  ///< updateMotion
-    // VelocityMethod::KF, KFFaces and BoxFilter
+    // VelocityMethod::KF, KFFaces and BoxKalmanFilter
     double kf_sigma_a;           ///< standard deviation of the acceleration process noise [m/s^2]
     double kf_sigma_meas;        ///< KF: standard deviation of the measured cluster center, per axis [m]
-    double kf_faces_sigma_meas;  ///< KFFaces, BoxFilter: standard deviation of a measured box face [m]
+    double kf_faces_sigma_meas;  ///< KFFaces, BoxKalmanFilter: standard deviation of a measured box face [m]
     double kf_sigma_v0;          ///< standard deviation of the velocity when a filter (re)starts (v = 0) [m/s]
     double kf_gate;              ///< KF: a measurement with innovationDistance above this restarts the filter
                                  ///< (cluster center jumped); <= 0: no gate [-]
@@ -213,7 +213,7 @@ void limitShrinking(LidarObstacle& obstacle, const std::vector<HalfPlane>& previ
 ///                    (obstacle.kf_faces), without a gate. Their velocities are combined per axis like with Faces, which
 ///                    also rejects jumps of one side. A new box axis restarts both filters (faces of another frame
 ///                    are not comparable).
-///          BoxFilter: one filter on the 6 box faces (obstacle.box_filter, box_filter.hpp). Same model and combination of
+///          BoxKalmanFilter: one filter on the 6 box faces (obstacle.box_kalman_filter, box_kalman_filter.hpp). Same model and combination of
 ///                    the two faces per axis as KFFaces, but a new box axis does not restart it: the velocity is
 ///                    rotated into the new axes.
 ///        With fewer than params.min_measurements (at least 2) usable measurements (filters: measurements since

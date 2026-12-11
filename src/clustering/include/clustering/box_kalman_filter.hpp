@@ -19,10 +19,10 @@ Box toBox(const Eigen::Vector2d& u, const Eigen::Vector3d& lo, const Eigen::Vect
 // x(k) = (6 offsets, 6 offset velocities), faces +u, -u, +v, -v, +w, -w, offsets in the world frame (n.dot(p) + offset = 0)
 // A new box axis (yaw) does not restart the filter: the velocity is rotated into the new axes (changeAxis).
 
-class BoxFilter {
+class BoxKalmanFilter {
     public:
 
-    BoxFilter(const Box& box, const double& sigma_a, const double& sigma_m, const double& sigma_v0);
+    BoxKalmanFilter(const Box& box, const double& sigma_a, const double& sigma_m, const double& sigma_v0);
     
     void predict(const double& dt);
 
