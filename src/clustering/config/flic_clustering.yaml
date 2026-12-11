@@ -47,14 +47,16 @@ flic_clustering_node:
     history:
       num_measurements: 5     # per track
       min_measurements: 4     # before the velocity is estimated
-      max_static_speed: 0.75   # [m/s], slower tracks are static
+      max_static_speed: 0.75   # [m/s], static tracks become dynamic above this speed ...
+      dynamic_scans: 3         # ... in this many scans in a row
+      static_again_speed: 0.4  # [m/s], dynamic tracks become static at this speed or below
       lidar_frequency: 10
       min_matches: 4          # scans a track must be matched in before it is published
-      velocity_method: "kf_faces"  # "faces" (both box faces must move), "centroid", "kf" (Kalman filter on the centers) or "kf_faces" (Kalman filters on the box faces)
-      kf_sigma_a: 3.0         # [m/s^2] "kf", "kf_faces": acceleration process noise
+      velocity_method: "box_filter"  # "faces" (both box faces must move), "centroid", "kf" (Kalman filter on the centers), "kf_faces" (Kalman filters on the box faces) or "box_filter" (like kf_faces, keeps the velocity when the box axis changes)
+      kf_sigma_a: 3.0         # [m/s^2] "kf", "kf_faces", "box_filter": acceleration process noise
       kf_sigma_meas: 0.05     # [m] "kf": noise of the cluster center
-      kf_faces_sigma_meas: 0.1   # [m] "kf_faces": noise of a box face
-      kf_sigma_v0: 1.0        # [m/s] "kf", "kf_faces": initial velocity uncertainty
+      kf_faces_sigma_meas: 0.1   # [m] "kf_faces", "box_filter": noise of a box face
+      kf_sigma_v0: 1.0        # [m/s] "kf", "kf_faces", "box_filter": initial velocity uncertainty
       kf_gate: 11.34          # "kf": restart the filter above this Mahalanobis^2 (99 %, 3 DOF); 0 = off
       reorient_ratio: 0.2     # keep the box orientation unless the PCA footprint is this much smaller
       min_size: 0.1           # [m] minimum box side of a track (flat clusters are widened)

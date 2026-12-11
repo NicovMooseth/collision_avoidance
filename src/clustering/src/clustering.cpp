@@ -257,9 +257,12 @@ bool updateFilter(TrackFilter& kf, const Eigen::Vector3d& position, const double
 // Least-squares lines over time use every (usable) measurement of the history, so they are less noisy than
 // (newest - oldest) / dt and handle irregular time steps (skipped scans, occlusions).
 void updateMotion(LidarObstacle& obstacle, const ClusteringParams& params) {
+    const bool was_dynamic = obstacle.motion == 1;
+    const std::size_t num_fast_before = obstacle.num_fast;
     // default: not enough information for a velocity -> static
     obstacle.v = Eigen::Vector3d::Zero();
     obstacle.motion = 0;
+    obstacle.num_fast = 0;
     const std::size_t min_measurements = std::max<std::size_t>(2, params.min_measurements);
     if (obstacle.history.empty()) {
         return;
@@ -320,8 +323,37 @@ void updateMotion(LidarObstacle& obstacle, const ClusteringParams& params) {
         v = agreedFaceVelocity(faces.lo.filter.state().tail(3), faces.hi.filter.state().tail(3), m.axis);
     }
 
-    // slow tracks are static: their velocity is mostly measurement noise
-    if (v.norm() > params.max_static_speed) {
+    if (params.velocity_method == VelocityMethod::BoxFilter) {
+        const Measurement& m = obstacle.history.back();
+        const Box box = toBox(m.axis, m.lo, m.hi);
+        if (obstacle.box_filter) {
+            TrackBoxFilter& track = *obstacle.box_filter;
+            track.filter.predict(m.stamp - track.stamp);
+            track.filter.update(box);  // also handles a new box axis
+            track.stamp = m.stamp;
+            ++track.num_updates;
+        } else {
+            obstacle.box_filter = TrackBoxFilter{
+                BoxFilter(box, params.kf_sigma_a, params.kf_faces_sigma_meas, params.kf_sigma_v0), m.stamp};
+        }
+        if (obstacle.box_filter->num_updates < min_measurements) {
+            return;
+        }
+        v = obstacle.box_filter->filter.getVelocity();
+    }
+
+    // slow tracks are static: their velocity is mostly measurement noise. Becoming dynamic takes several fast
+    // measurements in a row (single jumps), becoming static again a clearly lower speed (no switching back and forth)
+    const double speed = v.norm();
+    if (speed > params.max_static_speed) {
+        obstacle.num_fast = num_fast_before + 1;
+    }
+    const double static_again_speed = params.static_again_speed > 0.0
+                                          ? std::min(params.static_again_speed, params.max_static_speed)
+                                          : params.max_static_speed;
+    const bool dynamic = was_dynamic ? speed > static_again_speed
+                                     : obstacle.num_fast >= std::max<std::size_t>(1, params.dynamic_scans);
+    if (dynamic) {
         obstacle.v = v;
         obstacle.motion = 1;
     }

@@ -5,6 +5,7 @@
 
 #include "map_obstacles/map_obstacles.hpp"
 #include "map_obstacles/half_plane.hpp"
+#include "clustering/box_filter.hpp"
 #include "clustering/kf.hpp"
 
 #include <Eigen/Core>
@@ -38,6 +39,7 @@ enum class VelocityMethod {
     Faces,     ///< least-squares lines through the two box faces per axis; they must agree (see updateMotion)
     KF,        ///< Kalman filter (constant velocity) on the cluster centers (see updateMotion)
     KFFaces,   ///< Kalman filters on the min and max box faces; they must agree like with Faces (see updateMotion)
+    BoxFilter,  ///< Kalman filter on the 6 box faces that keeps the velocity when the box axis changes (see updateMotion)
 };
 
 /// Kalman filter of one tracked position (the cluster center, or three box faces).
@@ -55,6 +57,13 @@ struct FaceFilters {
     TrackFilter hi;        ///< max faces along u, w, z (Measurement::hi)
 };
 
+/// Kalman filter of the box of one track (VelocityMethod::BoxFilter).
+struct TrackBoxFilter {
+    clustering::BoxFilter filter;
+    double stamp;                 ///< stamp of the last update [s]
+    std::size_t num_updates = 1;  ///< measurements in the filter, including the first [-]
+};
+
 /// One tracked obstacle (track): its own measurement history and current estimate.
 struct LidarObstacle {
     int ID;
@@ -65,12 +74,14 @@ struct LidarObstacle {
     bool confirmed = false;          ///< matched in at least ClusteringParams::min_matches scans; only confirmed
                                      ///< tracks are published, unconfirmed ones are deleted after one missed scan
     int motion;                      ///< 0: static, 1: linear
+    std::size_t num_fast = 0;        ///< measurements in a row with an estimated speed above max_static_speed [-]
     std::vector<HalfPlane> planes;   ///< shape, world frame: box of the latest measurement, or larger while it shrinks
                                      ///< slowly (limitShrinking); the measured box is in history.back()
     std::deque<Measurement> history; ///< last measurements, oldest first (at most history.num_measurements)
     Eigen::Vector3d v = Eigen::Vector3d::Zero();  ///< velocity estimate, world frame [m/s]
     std::optional<TrackFilter> kf;   ///< Kalman filter of the center, only with VelocityMethod::KF
     std::optional<FaceFilters> kf_faces;  ///< Kalman filters of the box faces, only with VelocityMethod::KFFaces
+    std::optional<TrackBoxFilter> box_filter;  ///< Kalman filter of the box, only with VelocityMethod::BoxFilter
     Eigen::Vector2d axis = Eigen::Vector2d::Zero();  ///< horizontal box axis u kept over the scans (updatePlanes);
                                                      ///< zero until the first box
 };
@@ -86,7 +97,10 @@ struct ClusteringParams {
     double min_size;             ///< fitAlignedBox: minimum side length of a box [m]
     std::size_t num_measurements;  ///< measurements kept per track [-]
     std::size_t min_measurements;  ///< measurements a track needs before its velocity is estimated [-]
-    double max_static_speed;     ///< tracks slower than this count as static [m/s]
+    double max_static_speed;     ///< a static track needs a speed above this to become dynamic [m/s]
+    std::size_t dynamic_scans;   ///< ... in this many measurements in a row [-]
+    double static_again_speed;   ///< a dynamic track becomes static at this speed or below; <= 0 or above
+                                 ///< max_static_speed: max_static_speed [m/s]
     double max_association_distance;  ///< a cluster further than this from every predicted track center
                                             ///< starts a new track [m]
     std::size_t min_matches;       ///< a track is confirmed once it was matched in this many scans [-]
@@ -95,10 +109,10 @@ struct ClusteringParams {
     double shrink_speed;         ///< limitShrinking: the faces of a box move inwards at most this fast [m/s];
                                  ///< <= 0: off, the box is always the one of the latest measurement
     VelocityMethod velocity_method;  ///< updateMotion
-    // VelocityMethod::KF and KFFaces
+    // VelocityMethod::KF, KFFaces and BoxFilter
     double kf_sigma_a;           ///< standard deviation of the acceleration process noise [m/s^2]
     double kf_sigma_meas;        ///< KF: standard deviation of the measured cluster center, per axis [m]
-    double kf_faces_sigma_meas;  ///< KFFaces: standard deviation of a measured box face [m]
+    double kf_faces_sigma_meas;  ///< KFFaces, BoxFilter: standard deviation of a measured box face [m]
     double kf_sigma_v0;          ///< standard deviation of the velocity when a filter (re)starts (v = 0) [m/s]
     double kf_gate;              ///< KF: a measurement with innovationDistance above this restarts the filter
                                  ///< (cluster center jumped); <= 0: no gate [-]
@@ -181,8 +195,10 @@ void updatePlanes(LidarObstacle& obstacle, const std::vector<Eigen::Vector3d>& c
 void limitShrinking(LidarObstacle& obstacle, const std::vector<HalfPlane>& previous_planes,
                     const Eigen::Vector2d& previous_axis, double dt, const ClusteringParams& params);
 
-/// @brief Velocity of the track from its history; motion = 1 (linear) if |v| > params.max_static_speed, else 0
-///        (static, v = 0).
+/// @brief Velocity of the track from its history, and its motion type: 1 (linear) or 0 (static, v = 0). A static track
+///        becomes linear after params.dynamic_scans measurements in a row with |v| > params.max_static_speed; a linear
+///        one becomes static again at |v| <= params.static_again_speed. The lower second threshold avoids that tracks
+///        close to one threshold switch back and forth.
 ///          Centroid: v = slope of the least-squares line through the cluster centers over time.
 ///          Faces:    only the latest measurements with the track's current box axis are used. Per box axis (u, w, z)
 ///                    the slopes of the min face and the max face are fitted; a rigid object that moves shifts both
@@ -197,7 +213,10 @@ void limitShrinking(LidarObstacle& obstacle, const std::vector<HalfPlane>& previ
 ///                    (obstacle.kf_faces), without a gate. Their velocities are combined per axis like with Faces, which
 ///                    also rejects jumps of one side. A new box axis restarts both filters (faces of another frame
 ///                    are not comparable).
-///        With fewer than params.min_measurements (at least 2) usable measurements (KF, KFFaces: measurements since
+///          BoxFilter: one filter on the 6 box faces (obstacle.box_filter, box_filter.hpp). Same model and combination of
+///                    the two faces per axis as KFFaces, but a new box axis does not restart it: the velocity is
+///                    rotated into the new axes.
+///        With fewer than params.min_measurements (at least 2) usable measurements (filters: measurements since
 ///        the (last) filter's start), or all at the same time: v = 0, motion = 0.
 void updateMotion(LidarObstacle& obstacle, const ClusteringParams& params);
 

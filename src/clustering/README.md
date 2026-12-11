@@ -9,7 +9,7 @@ For each cluster a box is fitted, and the velocity is estimated from the box fac
 
 Two categories of obstacles are returned:
 
-- **static obstacles:** tracked clusters with a speed below `history.max_static_speed` (0.75 m/s)
+- **static obstacles:** tracked clusters slower than `history.max_static_speed` (0.75 m/s, see [Tracking](#tracking))
 - **moving obstacles:** tracked clusters with a speed above it
 
 Clusters whose bounding box is large but only sparsely filled (desks, chairs, shelves that touch each other) would block
@@ -176,10 +176,18 @@ The velocity comes from least-squares lines over the history, $\mathrm{slope}(x)
   disappearing on one side do not give a velocity. There is no gate: the combination already rejects jumps of one
   face, and a restart would hide moving obstacles for `history.min_measurements` scans. A new box axis restarts both
   filters.
+- **`box_filter`**: one filter per track on the offsets of its 6 box faces (`box_filter.hpp`), with the same model,
+  parameters and combination of opposite faces as `kf_faces`. A new box axis does not restart it: the offsets are taken
+  from the new box and the velocity is rotated into the new axes, so moving obstacles stay moving.
 
 It is only estimated with at least `history.min_measurements` (usable) measurements. Uneven time steps (lost scans,
-occlusion) are handled correctly. If $\lVert v \rVert \le$ `history.max_static_speed`, the track is `STATIC` with
-$v = 0$ (the remaining velocity is mostly noise); otherwise it is `LINEAR`.
+occlusion) are handled correctly. 
+A track is `STATIC` with $v = 0$ (the remaining velocity is mostly noise) or `LINEAR`:
+
+- `STATIC` → `LINEAR`: $\lVert v \rVert >$ `history.max_static_speed` in `history.dynamic_scans` measurements in a row
+- `LINEAR` → `STATIC`: $\lVert v \rVert \le$ `history.static_again_speed`
+
+The second, lower threshold avoids that tracks close to one threshold switch back and forth.
 
 ## Interfaces
 
@@ -251,13 +259,15 @@ values below are those of `config/flic_clustering.yaml`.
 | `split.reuse_max_growth` | 0.2 | – | `reuse`: maximum volume growth per scan, else split again |
 | `history.num_measurements` | 5 | – | measurements kept per track |
 | `history.min_measurements` | 3 | – | measurements before the velocity is estimated |
-| `history.velocity_method` | `faces` | – | `faces` (both box faces must move), `centroid`, `kf` or `kf_faces` |
-| `history.kf_sigma_a` | 1.0 | m/s² | `kf`, `kf_faces`: acceleration process noise |
+| `history.velocity_method` | `faces` | – | `faces` (both box faces must move), `centroid`, `kf`, `kf_faces` or `box_filter` |
+| `history.kf_sigma_a` | 1.0 | m/s² | `kf`, `kf_faces`, `box_filter`: acceleration process noise |
 | `history.kf_sigma_meas` | 0.05 | m | `kf`: noise of the cluster center |
-| `history.kf_faces_sigma_meas` | 0.1 | m | `kf_faces`: noise of a box face |
-| `history.kf_sigma_v0` | 1.0 | m/s | `kf`, `kf_faces`: initial velocity uncertainty |
+| `history.kf_faces_sigma_meas` | 0.1 | m | `kf_faces`, `box_filter`: noise of a box face |
+| `history.kf_sigma_v0` | 1.0 | m/s | `kf`, `kf_faces`, `box_filter`: initial velocity uncertainty |
 | `history.kf_gate` | 11.34 | – | `kf`: restart the filter above this squared Mahalanobis distance; 0 = off |
-| `history.max_static_speed` | 0.75 | m/s | slower tracks are static |
+| `history.max_static_speed` | 0.75 | m/s | a static track becomes dynamic above this speed ... |
+| `history.dynamic_scans` | 1 | – | ... in this many measurements in a row |
+| `history.static_again_speed` | 0 | m/s | a dynamic track becomes static at this speed or below; 0 = `max_static_speed` |
 | `history.max_association_distance` | 0.5 (default) | m | maximum distance of predicted track center and cluster center |
 | `history.reorient_ratio` | 0.2 | – | keep the box axis unless the PCA footprint is this much smaller |
 | `history.shrink_speed` | 0 (off) | m/s | box faces move inwards at most this fast (outwards: immediately) |

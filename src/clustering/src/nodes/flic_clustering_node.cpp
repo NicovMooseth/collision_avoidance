@@ -587,15 +587,18 @@ FlicClusteringNode::FlicClusteringNode()
     clustering_params_.num_measurements = static_cast<std::size_t>(params_.history.num_measurements);
     clustering_params_.min_measurements = static_cast<std::size_t>(params_.history.min_measurements);
     clustering_params_.max_static_speed = params_.history.max_static_speed;
+    clustering_params_.dynamic_scans = static_cast<std::size_t>(params_.history.dynamic_scans);
+    clustering_params_.static_again_speed = params_.history.static_again_speed;
     clustering_params_.max_association_distance = params_.history.max_association_distance;
     clustering_params_.min_matches = static_cast<std::size_t>(params_.history.min_matches);
     clustering_params_.reorient_ratio = params_.history.reorient_ratio;
     clustering_params_.min_size = params_.history.min_size;
     clustering_params_.shrink_speed = params_.history.shrink_speed;
-    // validation (one_of) guarantees "faces", "centroid", "kf" or "kf_faces"
+    // validation (one_of) guarantees "faces", "centroid", "kf", "kf_faces" or "box_filter"
     clustering_params_.velocity_method = params_.history.velocity_method == "centroid" ? clustering::VelocityMethod::Centroid
                                          : params_.history.velocity_method == "kf"     ? clustering::VelocityMethod::KF
                                          : params_.history.velocity_method == "kf_faces" ? clustering::VelocityMethod::KFFaces
+                                         : params_.history.velocity_method == "box_filter" ? clustering::VelocityMethod::BoxFilter
                                                                                        : clustering::VelocityMethod::Faces;
     clustering_params_.kf_sigma_a = params_.history.kf_sigma_a;
     clustering_params_.kf_sigma_meas = params_.history.kf_sigma_meas;
