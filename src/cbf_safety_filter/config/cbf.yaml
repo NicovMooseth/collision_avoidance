@@ -25,13 +25,18 @@ cbf_node:
       LSE_MAX_PLANES: 3   # LSE over the 3 planes with the largest h only: shift log(3)/K_LSE = 0.11 m; <= 0: all planes
       MAP_BEVEL_MAX_GAP_DEG: 90.0   # [deg] redundant side planes for map obstacles with sharper edges (h too small beyond tips); <= 0: off
       OBSTACLE_RANGE: 5.0   # [m] only obstacles with h_obs <= this enter the QP (h_obs: distance - R_SAFETY - braking distance); < 0: all
+      OBSTACLE_VELOCITY: true   # moving LiDAR obstacles: relative velocity v - v_obs in h (assumes constant obstacle velocity); false: all static
 
     optimization:
       RHO: 1000.0
 
+    map:
+      USE_MAP_OBSTACLES: false   # false: filter and collision check use only the LiDAR obstacles (test); map.path is in map_obstacles/config/map.yaml
+
     visualization:
-      MARKER_H_MAX: 2.5   # [m] only draw the CBF boundary of obstacles with h_obs below this
+      MARKER_H_MAX: 2.5 # [m] only draw the CBF boundary of obstacles with h_obs below this
       MARKER_DISTANCE: 0.2  # [m] marker distance to its obstacle at rest (+ velocity margin); < 0: true boundary
+      SHOW_MAP_IDS: false   # true: ID label above every map obstacle (ns "map_ids"), grey for IGNORE_MAP_IDS
 
     model:
       g: 9.81
@@ -43,4 +48,5 @@ cbf_node:
       INPUT_DELAY_SEC: 0.10
 
     collision_check:
+      DRONE_RADIUS: 0.3   # [m] radius of the drone (check the value!): COLLISION when the center is closer to an obstacle; not for IGNORE_MAP_IDS
       IGNORE_MAP_IDS: [0, 1, 2]   # map obstacles without 'Unsafe region' messages (COLLISION still printed): 0 floor, 1 and 2 ceiling

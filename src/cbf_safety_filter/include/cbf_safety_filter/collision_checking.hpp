@@ -16,7 +16,7 @@ namespace cbf_safety_filter {
     struct PredictionParams {
         int n_predict;  ///< [-] prediction steps; horizon = n_predict x dt
         double dt;      ///< [s] step size (barrier_function.DT)
-        double r_safety;  ///< [m] collisionCheck: every obstacle is inflated by this (drone radius + margin)
+        double r_drone;   ///< [m] collisionCheck: radius of the drone, collision if the distance is below it
         double t_reaction;
     };
 
@@ -65,23 +65,25 @@ namespace cbf_safety_filter {
         std::size_t step = 0;    ///< 0 = current state x, j + 1 = x_pred[j]
         double time = 0.0;       ///< [s] after now (0 for the current state)
         std::size_t index = 0;   ///< index into the obstacles (the worst one at that step)
-        double value = std::numeric_limits<double>::infinity();  ///< [m] signed distance (collision) or h (unsafe)
+        double value = std::numeric_limits<double>::infinity();  ///< [m] signed distance of the center (collision) or h (unsafe)
     };
 
     /// @brief Result of collisionCheck(): the first state (current first, then the prediction) that is
     struct CollisionCheckResult {
-        CollisionHit collision;  ///< inside an obstacle (signed distance < 0), all obstacles
+        CollisionHit collision;  ///< the drone touches an obstacle (signed distance < r_drone, ignore_unsafe: < 0)
         CollisionHit unsafe;     ///< in the unsafe region (h < 0, as in the filter), obstacles not in ignore_unsafe
     };
 
     /// @brief Collision and unsafe-region check of the current state and of the predicted states, in time order.
     ///        Per state:
-    ///          collision: closestObstacle() < 0 (all obstacles; moving ones at the time of the state)
+    ///          collision: closestObstacle() < params.r_drone (moving obstacles at the time of the state): the
+    ///                     drone (a sphere with this radius) touches the obstacle. Obstacles in ignore_unsafe
+    ///                     (floor, ceiling) only when the center is inside them (< 0)
     ///          unsafe:    min over the obstacles of barrierValue() < 0 (h as in the filter: distance minus
     ///                     r_safety, reaction and braking distance, METHOD); value and index are those of the
     ///                     obstacle with the smallest h at that state
-    ///        For the current state h uses the planes as stored, as the filter does; for the predicted states moving
-    ///        obstacles are moved to the time of the state (obstacleAt). The current state is tested exactly like
+    ///        Moving obstacles are moved to the time of the state (obstacleAt) for the predicted states, and also for
+    ///        the current state if bf_params.obstacle_velocity (as the filter does then; else the planes as stored). The current state is tested exactly like
     ///        the earlier check of the node, so everything found there is still found (step 0).
     ///        Positions are only tested at the steps: an obstacle thinner than the step v dt can be missed between two.
     /// @param x             current state estimate

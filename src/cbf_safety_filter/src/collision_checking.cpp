@@ -91,7 +91,6 @@ CollisionHit lowestBarrier(const ekf_estimator::StateVec& x, const std::vector<O
 
 }  // namespace
 
-// TODO: Inflate obstacle sizes to indicate uncertainty?
 CollisionCheckResult collisionCheck(const ekf_estimator::StateVec& x, double t_now,
                                     const std::vector<ekf_estimator::StateVec>& x_pred, double t_hat,
                                     const std::vector<Obstacle>& obstacles, const std::vector<bool>& ignore_unsafe,
@@ -108,13 +107,22 @@ CollisionCheckResult collisionCheck(const ekf_estimator::StateVec& x, double t_n
         const ekf_estimator::StateVec& state = now ? x : x_pred[step - 1];
         const double t = now ? t_now : t_hat + static_cast<double>(step - 1) * params.dt;
         if (!result.collision.found) {
-            const ClosestObstacle closest = closestObstacle(obstacles, state.segment<3>(ekf_estimator::PX), {}, t);
-            if (closest.distance < 0.0) {
+            // the drone touches an obstacle: closer than its radius. The ignored map obstacles (floor, ceiling: the
+            // drone stands on the floor before takeoff) only count when the center is inside them
+            const Eigen::Vector3d p = state.segment<3>(ekf_estimator::PX);
+            const ClosestObstacle closest = closestObstacle(obstacles, p, ignore_unsafe, t);
+            const ClosestObstacle closest_all = closestObstacle(obstacles, p, {}, t);
+            if (closest.distance < params.r_drone) {
                 result.collision = {true, step, t - t_now, closest.index, closest.distance};
+            } else if (closest_all.distance < 0.0) {
+                result.collision = {true, step, t - t_now, closest_all.index, closest_all.distance};
             }
         }
         if (!result.unsafe.found) {
-            CollisionHit worst = lowestBarrier(state, obstacles, ignore_unsafe, !now, t, bf_params, model_params);
+            // with the obstacle velocity in h the filter uses moving obstacles at their current place, so the current
+            // state also uses them moved to t_now
+            const bool move = !now || bf_params.obstacle_velocity;
+            CollisionHit worst = lowestBarrier(state, obstacles, ignore_unsafe, move, t, bf_params, model_params);
             if (worst.value < 0.0) {
                 worst.found = true;
                 worst.step = step;

@@ -38,6 +38,8 @@ namespace cbf_safety_filter {
         int lse_max_planes = 3;  ///< [-] LSE over the planes with the largest h_i only, at most this many (n);
                                  ///<     <= 0: all planes of the obstacle
         double obstacle_range;  ///< [m]  only obstacles with h_obs <= obstacle_range get a CBF row; < 0: all obstacles
+        bool obstacle_velocity;  ///< true: moving obstacles (motion 1) use the relative velocity v - v_obs in h and
+                                 ///<       h_dot (their planes must be at the time of x_hat, see obstacleAt())
     };
 
     /// @brief A command as the drone applies it: from t_start on until the next command starts.
@@ -94,7 +96,9 @@ namespace cbf_safety_filter {
     /// @brief CBF safety filter: modifies the reference command as little as possible so that the drone
     ///        stays outside of all obstacles.
     /// @param x            current (estimated) drone state
-    /// @param obstacles    convex obstacles (map, tracked), world frame
+    /// @param obstacles    convex obstacles (map, tracked), world frame. With bf_params.obstacle_velocity, moving
+    ///                     obstacles (motion 1) must already be at the time of x_hat (now + INPUT_DELAY_SEC,
+    ///                     obstacleAt()): their velocity only enters the approach speed, it does not move them here
     /// @param u_applied    sent commands with the time they reach the drone, oldest first: the one applied now
     ///                     (t_start <= 0) and the ones not applied yet (input delay), see estimate_state()
     /// @param u_ref        nominal command from the controller (roll, pitch, vertical velocity, ...)

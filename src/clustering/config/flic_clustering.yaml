@@ -20,7 +20,7 @@ flic_clustering_node:
 
     state:
       buffer_duration: 1.0    # [s] clouds arrive ~0.12 s after their stamp
-      max_time_offset: 0.20   # [s] states come at 50 Hz: nearest one is <= 10 ms away
+      max_time_offset: 0.5   # [s] states come at 50 Hz: nearest one is <= 10 ms away (0.2 or 0.1)
 
     extrinsics:
       fast_lio_to_body:

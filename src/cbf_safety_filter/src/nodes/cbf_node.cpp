@@ -148,6 +148,7 @@ cbf_safety_filter::BarrierFunctionParams toBarrierFunctionParams(const cbf::Para
     bf.k_lse      = p.barrier_function.K_LSE;
     bf.lse_max_planes = static_cast<int>(p.barrier_function.LSE_MAX_PLANES);
     bf.obstacle_range = p.barrier_function.OBSTACLE_RANGE;
+    bf.obstacle_velocity = p.barrier_function.OBSTACLE_VELOCITY;
     return bf;
 }
 
@@ -181,6 +182,9 @@ constexpr bool kShowBarrierText = false;
 ///          ns "cbf_boundary"  edges of the boundary h = 0 (no faces). Each edge is colored by the largest weight
 ///                             of the planes it lies on: grey (0) -> red (1); max_h: the edges of the active face
 ///          ns "cbf_h"         h_obs [m] above the boundary, only if kShowBarrierText
+///          ns "unsafe_map"    edges of the map obstacle itself (its planes, not the boundary), red, only if
+///                             h_obs < 0 (unsafe region) and its id is not in ignore_map_ids
+///          ns "unsafe_map_id" "map <id>" above it (Obstacle::id, as in the 'Unsafe region' messages)
 ///        Only obstacles with h_obs < h_max are drawn (the relevant ones). Obstacles whose boundary is not closed
 ///        (e.g. a single half-plane) are skipped.
 ///
@@ -191,10 +195,12 @@ constexpr bool kShowBarrierText = false;
 /// @param obstacles the obstacles passed to safety_filter() (barrier.obstacle_index points into them)
 /// @param h_max [m] threshold on h_obs (visualization.MARKER_H_MAX)
 /// @param marker_distance [m] distance of the marker to its obstacle at rest (visualization.MARKER_DISTANCE)
+/// @param ignore_map_ids map obstacles without an "unsafe_map" marker (collision_check.IGNORE_MAP_IDS)
 visualization_msgs::msg::MarkerArray toBarrierMarkers(const std_msgs::msg::Header& header,
                                                       const cbf_safety_filter::FilterDebug& debug,
                                                       const std::vector<cbf_safety_filter::Obstacle>& obstacles,
-                                                      double h_max_vis, double marker_distance) {
+                                                      double h_max_vis, double marker_distance,
+                                                      const std::vector<int64_t>& ignore_map_ids) {
     using visualization_msgs::msg::Marker;
     constexpr double kOnPlaneTol = 1e-3;
 
@@ -205,6 +211,56 @@ visualization_msgs::msg::MarkerArray toBarrierMarkers(const std_msgs::msg::Heade
     markers.markers.push_back(clear);
 
     for (const cbf_safety_filter::ObstacleBarrier& barrier : debug.barriers) {
+        const cbf_safety_filter::Obstacle& obstacle = obstacles[barrier.obstacle_index];
+
+        // map obstacle in the unsafe region: the obstacle itself in red, with its id
+        if (obstacle.motion == -1 && barrier.h_obs < 0.0 &&
+            std::find(ignore_map_ids.begin(), ignore_map_ids.end(), obstacle.id) == ignore_map_ids.end()) {
+            const map_obstacles::PolytopeMesh body = map_obstacles::polytopeMesh(obstacle.planes);
+            if (!body.edges.empty()) {
+                Marker edges;
+                edges.header = header;
+                edges.ns = "unsafe_map";
+                edges.id = static_cast<int>(barrier.obstacle_index);
+                edges.type = Marker::LINE_LIST;
+                edges.action = Marker::ADD;
+                edges.pose.orientation.w = 1.0;
+                edges.scale.x = 0.06;  // line width [m]
+                edges.color.r = 1.0f;
+                edges.color.a = 1.0f;
+                Eigen::Vector3d top = Eigen::Vector3d::Zero();
+                double z_max = -std::numeric_limits<double>::infinity();
+                for (const auto& edge : body.edges) {
+                    edges.points.push_back(toPoint(body.vertices[edge[0]]));
+                    edges.points.push_back(toPoint(body.vertices[edge[1]]));
+                }
+                for (const Eigen::Vector3d& vertex : body.vertices) {
+                    top += vertex;
+                    z_max = std::max(z_max, vertex.z());
+                }
+                markers.markers.push_back(edges);
+
+                top /= static_cast<double>(body.vertices.size());
+                top.z() = z_max + 0.3;
+                Marker text;
+                text.header = header;
+                text.ns = "unsafe_map_id";
+                text.id = static_cast<int>(barrier.obstacle_index);
+                text.type = Marker::TEXT_VIEW_FACING;
+                text.action = Marker::ADD;
+                text.pose.position = toPoint(top);
+                text.pose.orientation.w = 1.0;
+                text.scale.z = 0.35;  // text height [m]
+                text.color.r = 1.0f;
+                text.color.g = text.color.b = 0.2f;
+                text.color.a = 1.0f;
+                char label[64];
+                std::snprintf(label, sizeof(label), "map %d", obstacle.id);
+                text.text = label;
+                markers.markers.push_back(text);
+            }
+        }
+
         if (barrier.h_obs >= h_max_vis) {
             continue;
         }
@@ -302,6 +358,7 @@ CbfNode::CbfNode() : Node("cbf_node") {
     model_.emplace(toModelParams(params_));
     prediction_params_.n_predict = static_cast<int>(params_.collision_prediction.N_PREDICT);
     prediction_params_.dt = bf_params_.dt;
+    prediction_params_.r_drone = params_.collision_check.DRONE_RADIUS;
 
     // --- MAP LOADING ---
     const std::string map_path = resolveMapPath(params_.map.path);
@@ -313,6 +370,19 @@ CbfNode::CbfNode() : Node("cbf_node") {
         bevel_planes += added;
         bevel_obstacles += added > 0 ? 1 : 0;
         map_obstacles_.push_back(toFilterObstacle(obs));
+        // ID label (visualization.SHOW_MAP_IDS): above the center of the corners
+        const map_obstacles::PolytopeMesh mesh = map_obstacles::polytopeMesh(obs.planes);
+        Eigen::Vector3d top = Eigen::Vector3d::Zero();
+        double z_max = -std::numeric_limits<double>::infinity();
+        for (const Eigen::Vector3d& vertex : mesh.vertices) {
+            top += vertex;
+            z_max = std::max(z_max, vertex.z());
+        }
+        if (!mesh.vertices.empty()) {
+            top /= static_cast<double>(mesh.vertices.size());
+            top.z() = z_max + 0.15;
+        }
+        map_label_positions_.push_back(top);
     }
     RCLCPP_INFO(get_logger(), "loaded %zu map obstacles from %s (%d bevel planes added to %d obstacles)",
                 map_obstacles_.size(), map_path.c_str(), bevel_planes, bevel_obstacles);
@@ -368,22 +438,25 @@ void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
     // reference input from msg
     const ekf_estimator::InputVec u_ref = toInputVec(msg);
 
-    // load all obstacles: offline map and FLIC tracked obstacles
+    // load all obstacles: offline map (first, if map.USE_MAP_OBSTACLES) and FLIC tracked obstacles.
+    // num_map: number of map obstacles at the front of obstacles; index < num_map is a map obstacle
+    const std::size_t num_map = params_.map.USE_MAP_OBSTACLES ? map_obstacles_.size() : 0;
     std::vector<cbf_safety_filter::Obstacle> obstacles;
-    obstacles.reserve(map_obstacles_.size() + tracked_obstacles_.size());
-    obstacles.insert(obstacles.end(), map_obstacles_.begin(), map_obstacles_.end());
+    obstacles.reserve(num_map + tracked_obstacles_.size());
+    obstacles.insert(obstacles.end(), map_obstacles_.begin(), map_obstacles_.begin() + static_cast<std::ptrdiff_t>(num_map));
     obstacles.insert(obstacles.end(), tracked_obstacles_.begin(), tracked_obstacles_.end());
-
+        
     // collision check (collisionCheck) of the current state and of the predicted states (constant velocity,
     // N_PREDICT steps after the input delay):
-    //   COLLISION (ERROR)            now inside an obstacle (all obstacles)
+    //   COLLISION (ERROR)            now closer than collision_check.DRONE_RADIUS to an obstacle (IGNORE_MAP_IDS:
+    //                                only inside)
     //   Unsafe region (WARN)         now h < 0 (h as in the filter: distance minus R_SAFETY, reaction and braking
     //                                distance, METHOD; map obstacles in collision_check.IGNORE_MAP_IDS are skipped)
     //   Predicted collision / unsafe region (WARN)   the same, first predicted state, if not already now
     {
         std::vector<bool> ignore(obstacles.size(), false);
         const auto& ignore_ids = params_.collision_check.IGNORE_MAP_IDS;
-        for (std::size_t o = 0; o < map_obstacles_.size(); ++o) {
+        for (std::size_t o = 0; o < num_map; ++o) {
             ignore[o] = std::find(ignore_ids.begin(), ignore_ids.end(), obstacles[o].id) != ignore_ids.end();
         }
         const auto x_pred = cbf_safety_filter::predictStates(*state_, u_applied, *model_, prediction_params_);
@@ -393,13 +466,13 @@ void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
 
         const Eigen::Vector3d p = state_->segment<3>(ekf_estimator::PX);
         const double speed = state_->segment<3>(ekf_estimator::VX).norm();
-        auto kind = [&](std::size_t index) { return index < map_obstacles_.size() ? "map" : "LiDAR"; };
+        auto kind = [&](std::size_t index) { return index < num_map ? "map" : "LiDAR"; };
         const auto& collision = check.collision;
         const auto& unsafe = check.unsafe;
         if (collision.found && collision.step == 0) {
             RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 1000,
-                                  "COLLISION: drone inside %s obstacle %d (%.2f m deep) at (%.2f, %.2f, %.2f)",
-                                  kind(collision.index), obstacles[collision.index].id, -collision.value, p.x(), p.y(),
+                                  "COLLISION: drone touches %s obstacle %d (center %.2f m from it) at (%.2f, %.2f, %.2f)",
+                                  kind(collision.index), obstacles[collision.index].id, collision.value, p.x(), p.y(),
                                   p.z());
         } else if (unsafe.found && unsafe.step == 0) {
             RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
@@ -431,8 +504,20 @@ void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
     const bool publish_markers = constraint_marker_pub_->get_subscription_count() > 0;
     cbf_safety_filter::FilterDebug debug;
 
+    // moving obstacles with their velocity in h: their planes at the time of x_hat (now + INPUT_DELAY_SEC), where
+    // the filter evaluates h; map and static obstacles are unchanged (obstacleAt)
+    std::vector<cbf_safety_filter::Obstacle> filter_obstacles;
+    if (bf_params_.obstacle_velocity) {
+        const double t_hat = t.seconds() + model_->params().INPUT_DELAY_SEC;
+        filter_obstacles.reserve(obstacles.size());
+        for (const auto& obstacle : obstacles) {
+            filter_obstacles.push_back(cbf_safety_filter::obstacleAt(obstacle, t_hat));
+        }
+    }
+    const auto& used_obstacles = bf_params_.obstacle_velocity ? filter_obstacles : obstacles;
+
     // --- CBF OPTIMIZATION CALL ---
-    if (!cbf_safety_filter::safety_filter(*state_, obstacles, u_applied, u_ref, u,
+    if (!cbf_safety_filter::safety_filter(*state_, used_obstacles, u_applied, u_ref, u,
                                             *model_, bf_params_, slack, num_rows,
                                             publish_markers ? &debug : nullptr)) {
         // TODO: decide on a fallback (u_ref unchanged is sent for now)
@@ -460,10 +545,47 @@ void CbfNode::controllerCallback(const geometry_msgs::msg::TwistStamped& msg) {
         std_msgs::msg::Header header;
         header.stamp = t;
         header.frame_id = state_frame_;
-        constraint_marker_pub_->publish(toBarrierMarkers(header, debug, obstacles, params_.visualization.MARKER_H_MAX,
-                                                         params_.visualization.MARKER_DISTANCE));
+        visualization_msgs::msg::MarkerArray markers =
+            toBarrierMarkers(header, debug, used_obstacles, params_.visualization.MARKER_H_MAX,
+                             params_.visualization.MARKER_DISTANCE, params_.collision_check.IGNORE_MAP_IDS);
+        if (params_.visualization.SHOW_MAP_IDS && num_map > 0) {
+            appendMapIdMarkers(header, markers);
+        }
+        constraint_marker_pub_->publish(markers);
     }
 
     // store applied input for next state prediction
     pending_.emplace_back(t, u);
+}
+
+void CbfNode::appendMapIdMarkers(const std_msgs::msg::Header& header, visualization_msgs::msg::MarkerArray& markers) const {
+    using visualization_msgs::msg::Marker;
+    // map obstacles that already have a red "unsafe_map_id" label (marker id = index, map obstacles come first)
+    std::vector<bool> unsafe(map_obstacles_.size(), false);
+    for (const Marker& marker : markers.markers) {
+        if (marker.ns == "unsafe_map_id" && marker.id >= 0 && static_cast<std::size_t>(marker.id) < unsafe.size()) {
+            unsafe[marker.id] = true;
+        }
+    }
+    const auto& ignore_ids = params_.collision_check.IGNORE_MAP_IDS;
+    for (std::size_t i = 0; i < map_obstacles_.size(); ++i) {
+        if (unsafe[i]) {
+            continue;
+        }
+        const int id = map_obstacles_[i].id;
+        const bool ignored = std::find(ignore_ids.begin(), ignore_ids.end(), id) != ignore_ids.end();
+        Marker text;
+        text.header = header;
+        text.ns = "map_ids";
+        text.id = static_cast<int>(i);
+        text.type = Marker::TEXT_VIEW_FACING;
+        text.action = Marker::ADD;
+        text.pose.position = toPoint(map_label_positions_[i]);
+        text.pose.orientation.w = 1.0;
+        text.scale.z = 0.25;  // text height [m]
+        text.color.r = text.color.g = text.color.b = ignored ? 0.5f : 1.0f;
+        text.color.a = 1.0f;
+        text.text = std::to_string(id);
+        markers.markers.push_back(text);
+    }
 }

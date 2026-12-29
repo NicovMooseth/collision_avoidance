@@ -147,15 +147,19 @@ namespace {
     ///        - t_reaction * v_bar   distance travelled during the reaction time
     ///        - v_bar^2 / (2 a_max)  braking distance at maximum deceleration
     ///
-    ///        v_bar = max(0, -n·v) is the speed towards the plane; moving away does not reduce h.
+    ///        v_bar = max(0, -n·(v - v_obs)) is the speed towards the plane, relative to the obstacle; moving away
+    ///        does not reduce h. For a moving obstacle the plane must be at the time of x (d(t) = d(t_seen) -
+    ///        n·v_obs (t - t_seen)), then the distance n·p + d(t) changes with n·(v - v_obs).
     /// @param x current state of the drone
     /// @param constraint half-plane representing an obstacle
+    /// @param v_obs [m/s] velocity of the obstacle, world frame (0 for static and map obstacles)
     /// @param bf_params barrier function parameters (r_safety, t_reaction)
     /// @param a_max [m/s^2] maximum deceleration, from max_acceleration()
     /// @return h(x) in [m]
-    double compute_h(const StateVec& x, const HalfPlane& constraint, const BarrierFunctionParams& bf_params, double a_max) {
-        const Eigen::Vector3d& n = constraint.normal;                    // faces the free side
-        const double v_bar = std::max(0.0, -n.dot(x.segment<3>(VX)));   // approach speed, 0 when moving away
+    double compute_h(const StateVec& x, const HalfPlane& constraint, const Eigen::Vector3d& v_obs,
+                     const BarrierFunctionParams& bf_params, double a_max) {
+        const Eigen::Vector3d& n = constraint.normal;                            // faces the free side
+        const double v_bar = std::max(0.0, -n.dot(x.segment<3>(VX) - v_obs));   // approach speed, 0 when moving away
 
         return n.dot(x.segment<3>(PX)) + constraint.offset - bf_params.r_safety - bf_params.t_reaction * v_bar -
            v_bar * v_bar / (2 * a_max);
@@ -163,7 +167,8 @@ namespace {
 
     /// @brief Linear row of the CBF condition h_dot >= -alpha * h for one half-plane, in the acceleration a.
     ///
-    ///        n faces the free side. With v_n = -n·v (approach speed) and the total acceleration a - drag:
+    ///        n faces the free side. With v_n = -n·(v - v_obs) (approach speed relative to the obstacle, v_obs
+    ///        constant) and the total acceleration a - drag (drag of the drone's own velocity v):
     ///          h_dot = -v_n + gain * n·(a - drag),   gain = t_reaction + v_n / a_max
     ///        so  h_dot >= -alpha * h  becomes
     ///          gain * n^T a  >=  v_n + gain * n·drag - alpha * h
@@ -172,19 +177,27 @@ namespace {
     ///        Moving away (v_n <= 0): v_bar = 0 in h, so the gain is t_reaction (pushes the drone back out if it is
     ///        inside the margin). Rows are not skipped when moving away and h >= 0 (skipping is disabled).
     /// @param x predicted state of the drone (x_hat)
-    /// @param plane half-plane, world frame
+    /// @param plane half-plane, world frame (moving obstacle: at the time of x)
+    /// @param v_obs [m/s] velocity of the obstacle, world frame (0 for static and map obstacles)
     /// @param model_params drone model parameters (drag coefficient)
     /// @param bf_params barrier function parameters (alpha, t_reaction, r_safety)
     /// @param a_max [m/s^2] maximum deceleration, from max_acceleration()
-    PlaneRow planeRow(const StateVec& x, const HalfPlane& plane, const ModelParams& model_params,
-                      const BarrierFunctionParams& bf_params, double a_max) {
+    PlaneRow planeRow(const StateVec& x, const HalfPlane& plane, const Eigen::Vector3d& v_obs,
+                      const ModelParams& model_params, const BarrierFunctionParams& bf_params, double a_max) {
         const Eigen::Vector3d& n = plane.normal;               // faces the free side
         const Eigen::Vector3d v = x.segment<3>(VX);
-        const double v_n = -n.dot(v);                          // approach speed towards the plane
-        const double h = compute_h(x, plane, bf_params, a_max);
+        const double v_n = -n.dot(v - v_obs);                  // approach speed towards the plane, relative
+        const double h = compute_h(x, plane, v_obs, bf_params, a_max);
         // approaching: gain from the derivative of the reaction and braking distance terms
         const double gain = v_n <= 0.0 ? bf_params.t_reaction : bf_params.t_reaction + v_n / a_max;
         return {gain * n.transpose(), v_n + gain * n.dot(drag_term(v, model_params)) - bf_params.alpha * h, h};
+    }
+
+
+    /// @brief Velocity of an obstacle as used in h: its velocity for moving obstacles (motion 1) if
+    ///        bf_params.obstacle_velocity, else 0 (map and static obstacles, or the option off).
+    Eigen::Vector3d obstacleVelocity(const Obstacle& obstacle, const BarrierFunctionParams& bf_params) {
+        return bf_params.obstacle_velocity && obstacle.motion == 1 ? obstacle.velocity : Eigen::Vector3d::Zero();
     }
 
 
@@ -324,7 +337,8 @@ namespace {
     ///        speed. h_obs decreases continuously, so an obstacle enters the QP well before h_obs = 0 as long as the
     ///        range is larger than what h_obs can lose in one command period.
     ///
-    ///        TODO(moving obstacles): Obstacle::velocity is not used yet (relative velocity v - v_obs in h and h_dot).
+    ///        Moving obstacles (bf_params.obstacle_velocity): relative velocity v - v_obs in h and h_dot
+    ///        (obstacleVelocity()); their planes must already be at the time of x (obstacleAt()).
     /// @param x predicted state of the drone (x_hat)
     /// @param obstacles convex obstacles, world frame
     /// @param model_params drone model parameters (drag coefficient)
@@ -350,8 +364,9 @@ namespace {
                 continue;
             }
             plane_rows.clear();
+            const Eigen::Vector3d v_obs = obstacleVelocity(obstacle, bf_params);
             for (const HalfPlane& plane : obstacle.planes) {
-                plane_rows.push_back(planeRow(x, plane, model_params, bf_params, a_max));
+                plane_rows.push_back(planeRow(x, plane, v_obs, model_params, bf_params, a_max));
             }
             
             // compute CbfRow based on desired method
@@ -529,8 +544,9 @@ double barrierValue(const StateVec& x, const Obstacle& obstacle, const BarrierFu
     const double a_max = max_acceleration(bf_params, model_params);
     std::vector<PlaneRow> plane_rows;
     plane_rows.reserve(obstacle.planes.size());
+    const Eigen::Vector3d v_obs = obstacleVelocity(obstacle, bf_params);
     for (const HalfPlane& plane : obstacle.planes) {
-        plane_rows.push_back(planeRow(x, plane, model_params, bf_params, a_max));
+        plane_rows.push_back(planeRow(x, plane, v_obs, model_params, bf_params, a_max));
     }
     return bf_params.method == BarrierMethod::LSE ? lseRow(plane_rows, bf_params).h : maxHRow(plane_rows).h;
 }

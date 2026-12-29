@@ -33,6 +33,9 @@ class CbfNode : public rclcpp::Node {
 
     private:
         void controllerCallback(const geometry_msgs::msg::TwistStamped& msg);
+        /// @brief ID label of every map obstacle (ns "map_ids", visualization.SHOW_MAP_IDS); skips the obstacles that
+        ///        already have a red "unsafe_map_id" label in markers
+        void appendMapIdMarkers(const std_msgs::msg::Header& header, visualization_msgs::msg::MarkerArray& markers) const;
 
         void trackedObstacleCallback(const collision_avoidance_msgs::msg::LidarObstacleArray& msg);
 
@@ -59,6 +62,7 @@ class CbfNode : public rclcpp::Node {
         // OBSTACLES
         // loaded once from offline map (map_obstacles/maps)
         std::vector<cbf_safety_filter::Obstacle> map_obstacles_;
+        std::vector<Eigen::Vector3d> map_label_positions_;  ///< [m] ID label position of each map obstacle (top center)
         // created from lidar scans
         std::vector<cbf_safety_filter::Obstacle> tracked_obstacles_;
 

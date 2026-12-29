@@ -108,6 +108,11 @@ cbf:
       default_value: 3.0
       description: "Only obstacles with h_obs <= OBSTACLE_RANGE get a CBF row (fewer QP constraints). h_obs = distance minus R_SAFETY minus the braking distance at the current approach speed, so the range grows with the speed. Must be clearly larger than the decrease of h_obs within one command period. < 0: all obstacles [m]"
       read_only: true
+    OBSTACLE_VELOCITY:
+      type: bool
+      default_value: true
+      description: "true: moving LiDAR obstacles (motion 1) enter h with the relative velocity v - v_obs (approach speed, reaction and braking distance relative to the obstacle) and at their place at the time of the predicted state. Assumes the obstacle keeps its velocity. false: all obstacles static, as before"
+      read_only: true
 
   optimization:
     RHO:
@@ -174,7 +179,19 @@ cbf:
       description: "Distance of the boundary marker to its obstacle at rest [m]. Replaces the fixed part of the margin (R_SAFETY, and log(m)/K_LSE for LSE) in the drawing only, the velocity part is kept, so the marker still grows towards the faces the drone approaches. Negative: draw the true CBF boundary (h = 0)."
       read_only: true
 
+    SHOW_MAP_IDS:
+      type: bool
+      default_value: false
+      description: "Draw the ID (obstacle column of the map CSV, as in IGNORE_MAP_IDS and the 'Unsafe region' messages) of every map obstacle above it (ns 'map_ids' on the constraint marker topic): white, grey for collision_check.IGNORE_MAP_IDS. Obstacles in the unsafe region keep their red 'unsafe_map_id' label instead."
+      read_only: true
+
   map:
+    USE_MAP_OBSTACLES:
+      type: bool
+      default_value: true
+      description: "false: the offline map obstacles are still loaded, but neither the filter nor the collision check uses them (only the FLIC tracked obstacles); no map ID labels. For tests."
+      read_only: true
+
     path:
       type: string
       default_value: "maps/Office2_new_lidar_obstacles.csv"
@@ -193,6 +210,13 @@ cbf:
         gt_eq<>: [0]
 
   collision_check:
+    DRONE_RADIUS:
+      type: double
+      default_value: 0.3
+      description: "Radius of the drone: COLLISION if the distance of the drone center to an obstacle is below it (also for the predicted states). Map obstacles in IGNORE_MAP_IDS (floor, ceiling) only count when the center is inside them. Only for the messages, the filter keeps barrier_function.R_SAFETY [m]"
+      read_only: true
+      validation:
+        gt_eq<>: [0.0]
     IGNORE_MAP_IDS:
       type: int_array
       default_value: [-1]
